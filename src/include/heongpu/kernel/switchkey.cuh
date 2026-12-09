@@ -73,15 +73,16 @@ namespace heongpu
 
     /**
      * @brief ModDown in coefficient form after the INTT: input holds
-     * 2 x (count + dropped_count) limbs after the first INTT stage, as
-     * keyswitch_multiply_accumulate_ntt leaves them with inverse_first. Ends
-     * the INTT, adds error (coefficient form, layout of input) if given and
-     * divides by the dropped primes as
-     * divide_round_lastq_extended_leveled_kernel does; then adds limb i of ct
-     * (coefficient form) for the first ct_components components and plain to
-     * component 0. With galois_elt != 0 the result is permuted by the
-     * automorphism of galois_elt. output may be ct unless the result is
-     * permuted. temp holds 2 * dropped_count polynomials.
+     * components x (count + dropped_count) limbs after the first INTT stage,
+     * as keyswitch_multiply_accumulate_ntt leaves them with inverse_first.
+     * Ends the INTT, adds error (coefficient form, layout of input) if given
+     * and divides by the dropped primes with rounding, one prime per step
+     * from the last (half, half_mod, inverse and location_step as for
+     * divide_round_lastq_ntt); then adds limb i of ct (coefficient form) for
+     * the first ct_components components and plain to component 0. With
+     * galois_elt != 0 the result is permuted by the automorphism of
+     * galois_elt. output may be ct unless the result is permuted. temp holds
+     * components * dropped_count polynomials.
      */
     void divide_round_lastq_intt(const Data64* input, const Data64* error,
                                  const Data64* ct, Data64* output, Data64* temp,
@@ -90,19 +91,88 @@ namespace heongpu
                                  const Data64* half_mod, const Data64* inverse,
                                  const BFVScaledPlaintext& plain,
                                  int dropped_first, int dropped_count,
-                                 int location_step, int count,
+                                 int location_step, int count, int components,
                                  int ct_components, int galois_elt, int n_power,
                                  cudaStream_t stream);
 
+    // Most baby steps of one bsgs_baby_steps launch.
+    constexpr int kMaxBabySteps = 8;
+
+    // Baby steps of BSGS: keys (nullptr for the step without rotation),
+    // outputs (2 x extended limbs each) and inverse Galois elements.
+    struct BSGSBabySteps
+    {
+        const Data64* keys[kMaxBabySteps] = {};
+        Data64* outputs[kMaxBabySteps] = {};
+        int galois_elt_inverse[kMaxBabySteps] = {};
+        int count = 0;
+    };
+
+    // Inner product of a giant step of BSGS: sum over k of
+    // baby[indices[k]] * plaintexts[k] (baby steps of 2 x extended limbs,
+    // plaintexts of extended limbs, NTT domain).
+    struct BSGSInnerProduct
+    {
+        const Data64* baby = nullptr;
+        const Data64* plaintexts = nullptr;
+        const int* indices = nullptr;
+        int count = 0;
+    };
+
+    /**
+     * @brief Baby steps of BSGS from the digits of c1 (NTT domain, from
+     * decompose_ntt with last_stage) and c (count limbs per component, NTT
+     * domain): key products, P * c0 and the automorphism in one pass over the
+     * digits. P_mod_q holds P modulo the first count primes.
+     */
+    void bsgs_baby_steps(const Data64* digits, const Data64* c,
+                         const Data64* P_mod_q, const BSGSBabySteps& steps,
+                         Modulus64* modulus, int digit_count, int count,
+                         int extended, int depth, int key_extended, int n_power,
+                         cudaStream_t stream);
+
+    /**
+     * @brief Inner product of a giant step for both components (2 x extended
+     * limbs), stored to output or added to it with accumulate.
+     */
+    void bsgs_inner_product(const BSGSInnerProduct& inner, Data64* output,
+                            bool accumulate, Modulus64* modulus, int count,
+                            int extended, int depth, int n_power,
+                            cudaStream_t stream);
+
+    /**
+     * @brief Inner product of a giant step (extended limbs per component):
+     * component 0 to u0, component 1 to u1 after the first INTT stage, for
+     * divide_round_lastq_intt.
+     */
+    void bsgs_inner_product_intt(const BSGSInnerProduct& inner, Data64* u0,
+                                 Data64* u1, const Data64* intt_table,
+                                 Modulus64* modulus, int count, int extended,
+                                 int depth, int n_power, cudaStream_t stream);
+
+    /**
+     * @brief Giant step of BSGS: ends the NTT of digits (decompose_ntt without
+     * last_stage), multiplies them with the key, adds addend (extended
+     * limbs) to component 0, applies the automorphism whose inverse is
+     * galois_elt_inverse and adds the result to accumulator (2 x extended
+     * limbs, NTT domain).
+     */
+    void keyswitch_multiply_accumulate_rotate_ntt(
+        const Data64* digits, const Data64* key, Data64* accumulator,
+        const Data64* addend, int galois_elt_inverse, const Data64* ntt_table,
+        Modulus64* modulus, int digit_count, int count, int extended, int depth,
+        int key_extended, int n_power, cudaStream_t stream);
+
     /**
      * @brief ModDown in the NTT domain: divides the two components of a
-     * ciphertext by dropped_count primes with rounding, as
-     * divide_round_lastq_extended_leveled_kernel does in coefficient form.
+     * ciphertext by dropped_count primes with rounding, one prime per step
+     * from the last, with the result of the division in coefficient form.
      *
      * input holds 2 x stride limbs in the NTT domain; limbs 0 to count - 1
      * are kept and the last dropped_count limbs, modulo the primes
-     * dropped_first, ..., are dropped (half, half_mod, inverse and
-     * location_step as for that kernel). error, if given, is added before
+     * dropped_first, ..., are dropped (half: [p/2] per step; half_mod and
+     * inverse: [p/2] and p^-1 modulo the kept primes, at offsets that grow by
+     * location_step - 1 - step). error, if given, is added before
      * the division (coefficient form, layout of input). Limb i of component
      * c of output gets the result, plus limb i of ct for the first
      * ct_components components. With galois_elt_inverse != 0 the result is
@@ -121,11 +191,6 @@ namespace heongpu
                                 int ct_components, int galois_elt_inverse,
                                 int n_power, cudaStream_t stream);
 
-    __global__ void divide_round_lastq_extended_leveled_kernel(
-        Data64* input, Data64* output, Modulus64* modulus, Data64* half,
-        Data64* half_mod, Data64* last_q_modinv, int n_power, int Q_prime_size,
-        int Q_size, int first_Q_prime_size, int first_Q_size, int P_size);
-
     // TODO: Find efficient way!
     __global__ void global_memory_replace_kernel(Data64* input, Data64* output,
                                                  int n_power);
@@ -143,25 +208,6 @@ namespace heongpu
 
     ////////////////////////////////////////
     // Double Hoisting Kernels
-
-    // NTT-domain Galois automorphism: permutes NTT slots directly,
-    // avoiding the INTT->coeff-permute->NTT round trip.
-    // perm_table: precomputed gather indices of size N, where
-    //   perm(j) = br((galois_elt * (2*br(j)+1) % 2N - 1) / 2)
-    // Grid: dim3((n >> 8), pql_count, 2), 256
-    __global__ void galois_permute_ntt_pql_kernel(Data64* input, Data64* output,
-                                                  int galois_elt, int n_power,
-                                                  int pql_count);
-
-    __global__ void broadcast_scale_P_kernel(Data64* c_ntt, Data64* output,
-                                             Data64* P_mod_q,
-                                             Modulus64* pq_modulus, int n_power,
-                                             int current_decomp_count,
-                                             int pql_count);
-
-    __global__ void addition_pql_kernel(Data64* in1, Data64* in2, Data64* out,
-                                        Modulus64* pq_modulus, int n_power,
-                                        int pql_count);
 
     ////////////////////////////////////////
     // Optimized Hoisting-Rotations

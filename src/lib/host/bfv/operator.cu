@@ -541,8 +541,8 @@ namespace heongpu
             context_->n_inverse_->data(), context_->half_p_->data(),
             context_->half_mod_->data(), context_->last_q_modinv_->data(),
             BFVScaledPlaintext{}, context_->Q_size, context_->P_size,
-            context_->Q_prime_size, context_->Q_size, ct_components, galois_elt,
-            context_->n_power, stream);
+            context_->Q_prime_size, context_->Q_size, 2, ct_components,
+            galois_elt, context_->n_power, stream);
     }
 
     __host__ void HEOperator<Scheme::BFV>::rotate_bfv(

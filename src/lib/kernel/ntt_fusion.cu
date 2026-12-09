@@ -149,16 +149,58 @@ namespace heongpu
         Stage().store(shared_memory, digits);
     }
 
+    // Slot of coefficient j of an NTT-domain polynomial after the automorphism
+    // whose inverse is galois_elt_inverse: slot j holds the evaluation at the
+    // root of exponent 2 * bitrev(j) + 1, which moves to the slot of exponent
+    // galois_elt_inverse times it.
+    __device__ __forceinline__ int
+    automorphism_destination(int j, int galois_elt_inverse, int log_n)
+    {
+        const int shift = 32 - log_n;
+        const int exponent = 2 * int(__brev(j) >> shift) + 1;
+        const int moved =
+            int((static_cast<long long>(galois_elt_inverse) * exponent) %
+                (2 << log_n));
+        return int(__brev((moved - 1) >> 1) >> shift);
+    }
+
+    // sum_k baby[indices[k]] * plaintexts[k] for coefficient j of limb r of
+    // both components (NTT domain, extended limbs).
+    __device__ __forceinline__ void
+    bsgs_inner_product(const BSGSInnerProduct& inner, int r, int j,
+                       int extended, int log_n, Modulus64 q, Data64& sum0,
+                       Data64& sum1)
+    {
+        sum0 = 0;
+        sum1 = 0;
+        for (int k = 0; k < inner.count; k++)
+        {
+            const Data64* ct =
+                inner.baby +
+                ((size_t(inner.indices[k]) * 2 * extended + r) << log_n) + j;
+            const Data64 pt =
+                inner.plaintexts[((size_t(k) * extended + r) << log_n) + j];
+            sum0 = OPERATOR_GPU_64::add(sum0,
+                                        OPERATOR_GPU_64::mult(ct[0], pt, q), q);
+            sum1 = OPERATOR_GPU_64::add(
+                sum1,
+                OPERATOR_GPU_64::mult(ct[size_t(extended) << log_n], pt, q), q);
+        }
+    }
+
     // Last NTT stage of the digits and their products with the key, summed
     // over the digits: limb r of component c of output is
     // sum_j NTT(digit_j)_r * key[j][c][r] (block z = r). With DigitsComplete
     // the digits are already in the NTT domain; with InverseFirst the sums
-    // leave after the first INTT stage.
-    template <int LogN, bool DigitsComplete, bool InverseFirst>
+    // leave after the first INTT stage. With Rotate the sums, plus addend in
+    // component 0, are permuted by the automorphism whose inverse is
+    // galois_elt_inverse and added to output (a giant step of BSGS).
+    template <int LogN, bool DigitsComplete, bool InverseFirst, bool Rotate>
     __global__ void keyswitch_multiply_accumulate_ntt_kernel(
         const Data64* digits, const Data64* __restrict__ key, Data64* output,
         const Data64* ntt_table, const Data64* intt_table, Modulus64* modulus,
-        int count, int extended, int depth, int digit_count, int key_extended)
+        int count, int extended, int depth, int digit_count, int key_extended,
+        const Data64* addend, int galois_elt_inverse)
     {
         using NTT = FusedNTT<LogN>;
         using Stage = typename NTT::ForwardLast;
@@ -230,6 +272,22 @@ namespace heongpu
             Inverse().execute(shared_memory, inverse_roots, q);
             NTT::template store<Inverse>(shared_memory, out1);
         }
+        else if constexpr (Rotate)
+        {
+#pragma unroll
+            for (int e = 0; e < gpuntt::ThreadEntries::count; e++)
+            {
+                const int j = index[e];
+                const int destination =
+                    automorphism_destination(j, galois_elt_inverse, LogN);
+                const Data64 value0 = OPERATOR_GPU_64::add(
+                    sum0[e], addend[(size_t(r) << LogN) + j], q);
+                out0[destination] =
+                    OPERATOR_GPU_64::add(out0[destination], value0, q);
+                out1[destination] =
+                    OPERATOR_GPU_64::add(out1[destination], sum1[e], q);
+            }
+        }
         else
         {
 #pragma unroll
@@ -239,6 +297,135 @@ namespace heongpu
                 out1[index[e]] = sum1[e];
             }
         }
+    }
+
+    // Baby steps of BSGS (one thread per coefficient, block y = limb r of
+    // the extended basis): for each step b, the products of the digits (NTT
+    // domain) with keys[b] summed over the digits, plus P * c0 in component
+    // 0, permuted by the automorphism of galois_elt_inverse[b]; a step
+    // without key gets (P * c0, P * c1). c holds the two components of the
+    // ciphertext (count limbs, NTT domain); P is 0 modulo the P primes.
+    __global__ void bsgs_baby_step_kernel(
+        const Data64* digits, const Data64* c, const Data64* P_mod_q,
+        BSGSBabySteps steps, Modulus64* modulus, int count, int extended,
+        int depth, int digit_count, int key_extended, int n_power)
+    {
+        const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+        const int r = blockIdx.y;
+        const int prime = extended_prime(r, count, depth);
+        const Modulus64 q = modulus[prime];
+
+        Data64 pc0 = 0;
+        Data64 pc1 = 0;
+        if (r < count)
+        {
+            pc0 = OPERATOR_GPU_64::mult(c[(size_t(r) << n_power) + idx],
+                                        P_mod_q[r], q);
+            pc1 = OPERATOR_GPU_64::mult(c[(size_t(count + r) << n_power) + idx],
+                                        P_mod_q[r], q);
+        }
+
+        Data64 sum0[kMaxBabySteps] = {};
+        Data64 sum1[kMaxBabySteps] = {};
+        const size_t key_component = size_t(key_extended) << n_power;
+        for (int digit = 0; digit < digit_count; digit++)
+        {
+            const Data64 value =
+                digits[((size_t(digit) * extended + r) << n_power) + idx];
+            const size_t key_offset =
+                2 * key_component * digit + (size_t(prime) << n_power) + idx;
+#pragma unroll
+            for (int b = 0; b < kMaxBabySteps; b++)
+            {
+                if (b < steps.count && steps.keys[b])
+                {
+                    const Data64* key = steps.keys[b] + key_offset;
+                    sum0[b] = OPERATOR_GPU_64::add(
+                        sum0[b], OPERATOR_GPU_64::mult(value, __ldg(key), q),
+                        q);
+                    sum1[b] = OPERATOR_GPU_64::add(
+                        sum1[b],
+                        OPERATOR_GPU_64::mult(value, __ldg(key + key_component),
+                                              q),
+                        q);
+                }
+            }
+        }
+
+#pragma unroll
+        for (int b = 0; b < kMaxBabySteps; b++)
+        {
+            if (b < steps.count)
+            {
+                Data64* out0 = steps.outputs[b] + (size_t(r) << n_power);
+                Data64* out1 =
+                    steps.outputs[b] + (size_t(extended + r) << n_power);
+                if (steps.keys[b])
+                {
+                    const int destination = automorphism_destination(
+                        idx, steps.galois_elt_inverse[b], n_power);
+                    out0[destination] = OPERATOR_GPU_64::add(sum0[b], pc0, q);
+                    out1[destination] = sum1[b];
+                }
+                else
+                {
+                    out0[idx] = pc0;
+                    out1[idx] = pc1;
+                }
+            }
+        }
+    }
+
+    // Inner products of BSGS for both components (one thread per
+    // coefficient, block y = limb), stored to output or added to it.
+    __global__ void bsgs_inner_product_kernel(BSGSInnerProduct inner,
+                                              Data64* output,
+                                              Modulus64* modulus, int count,
+                                              int extended, int depth,
+                                              bool accumulate, int n_power)
+    {
+        const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+        const int r = blockIdx.y;
+        const Modulus64 q = modulus[extended_prime(r, count, depth)];
+        Data64 sum[2];
+        bsgs_inner_product(inner, r, idx, extended, n_power, q, sum[0], sum[1]);
+#pragma unroll
+        for (int c = 0; c < 2; c++)
+        {
+            Data64& out = output[((size_t(c) * extended + r) << n_power) + idx];
+            out = accumulate ? OPERATOR_GPU_64::add(out, sum[c], q) : sum[c];
+        }
+    }
+
+    // Inner products of BSGS (block z = limb r of the extended basis):
+    // component 0 to u0, component 1 to u1 after the first INTT stage.
+    template <int LogN>
+    __global__ void
+    bsgs_inner_product_intt_kernel(BSGSInnerProduct inner, Data64* u0,
+                                   Data64* u1, const Data64* intt_table,
+                                   Modulus64* modulus, int count, int extended,
+                                   int depth)
+    {
+        using NTT = FusedNTT<LogN>;
+        using Stage = typename NTT::InverseFirst;
+        Data64* shared_memory = Stage::shared_memory();
+
+        const int r = blockIdx.z;
+        const int prime = extended_prime(r, count, depth);
+        const Modulus64 q = modulus[prime];
+        const gpuntt::ThreadEntries entries = Stage().entries();
+#pragma unroll
+        for (int e = 0; e < gpuntt::ThreadEntries::count; e++)
+        {
+            const int j = NTT::coefficient(entries, e);
+            Data64 sum0;
+            Data64 sum1;
+            bsgs_inner_product(inner, r, j, extended, LogN, q, sum0, sum1);
+            u0[(size_t(r) << LogN) + j] = sum0;
+            shared_memory[entries.position[e]] = sum1;
+        }
+        Stage().execute(shared_memory, intt_table + (size_t(prime) << LogN), q);
+        NTT::template store<Stage>(shared_memory, u1 + (size_t(r) << LogN));
     }
 
     // Output limbs per thread in the base conversions of the BFV product.
@@ -1161,10 +1348,11 @@ namespace heongpu
 
     // The rounded values of the steps of ModDown for several dropped primes,
     // which depend only on the dropped limbs: step s drops the prime
-    // dropped_first + dropped_count - 1 - s, as
-    // divide_round_lastq_extended_leveled_kernel does. Limb k of component c
-    // of dropped is replaced by the rounded value of step
-    // dropped_count - 1 - k (one thread per coefficient and component).
+    // p = dropped_first + dropped_count - 1 - s, rounding its limb y to
+    // [y + half_s]_p and dividing the lower limbs x by p as
+    // (x - ([y + half_s]_q - half_mod)) * inverse. Limb k of component c of
+    // dropped is replaced by the rounded value of step dropped_count - 1 - k
+    // (one thread per coefficient and component).
     __global__ void divide_round_lastq_ntt_round_kernel(
         Data64* dropped, Modulus64* modulus, const Data64* half,
         const Data64* half_mod, const Data64* inverse, int dropped_first,
@@ -1351,19 +1539,9 @@ namespace heongpu
                 value = OPERATOR_GPU_64::add(ct_poly[j], value, q);
             }
 
-            int destination = j;
-            if constexpr (Permute)
-            {
-                // Slot j holds the evaluation at the root of exponent
-                // 2 * bitrev(j) + 1; the automorphism moves it to the slot
-                // of exponent galois_elt_inverse times it.
-                constexpr int shift = 32 - LogN;
-                const int exponent = 2 * int(__brev(j) >> shift) + 1;
-                const int moved = int(
-                    (static_cast<long long>(galois_elt_inverse) * exponent) %
-                    (2 * NTT::n));
-                destination = int(__brev((moved - 1) >> 1) >> shift);
-            }
+            const int destination =
+                Permute ? automorphism_destination(j, galois_elt_inverse, LogN)
+                        : j;
             output_poly[destination] = value;
         }
     }
@@ -1422,8 +1600,8 @@ namespace heongpu
 
     // Last INTT stage of limb i of component c (block z = c * count + i) and
     // ModDown in coefficient form from the rounded dropped limbs, with the
-    // steps of divide_round_lastq_extended_leveled_kernel (error, if given,
-    // added before), plus limb i of ct for the first ct_components
+    // steps of divide_round_lastq_ntt_round_kernel (error, if given, added
+    // before), plus limb i of ct for the first ct_components
     // components and the scaled plaintext in component 0. With Permute
     // coefficient j goes to j * galois_elt mod N, negated when
     // j * galois_elt mod 2N >= N.
@@ -1828,10 +2006,10 @@ namespace heongpu
                     launch_stage<typename NTT::ForwardLast>(
                         keyswitch_multiply_accumulate_ntt_kernel<
                             LogN, decltype(complete)::value,
-                            decltype(inverse)::value>,
+                            decltype(inverse)::value, false>,
                         extended, stream, digits, key, output, ntt_table,
                         intt_table, modulus, count, extended, depth,
-                        digit_count, key_extended);
+                        digit_count, key_extended, nullptr, 0);
                 };
                 if (digits_complete && inverse_first)
                 {
@@ -1860,7 +2038,7 @@ namespace heongpu
                                  const Data64* half_mod, const Data64* inverse,
                                  const BFVScaledPlaintext& plain,
                                  int dropped_first, int dropped_count,
-                                 int location_step, int count,
+                                 int location_step, int count, int components,
                                  int ct_components, int galois_elt, int n_power,
                                  cudaStream_t stream)
     {
@@ -1878,15 +2056,15 @@ namespace heongpu
 
                 launch_stage<typename NTT::InverseLast>(
                     divide_round_lastq_intt_dropped_kernel<LogN>,
-                    2 * dropped_count, stream, input, error, temp, intt_table,
-                    modulus, n_inverse, half, dropped_first, dropped_count,
-                    count);
+                    components * dropped_count, stream, input, error, temp,
+                    intt_table, modulus, n_inverse, half, dropped_first,
+                    dropped_count, count);
                 HEONGPU_CUDA_CHECK(cudaGetLastError());
 
                 if (dropped_count > 1)
                 {
-                    divide_round_lastq_ntt_round_kernel<<<dim3(NTT::n >> 8, 2),
-                                                          256, 0, stream>>>(
+                    divide_round_lastq_ntt_round_kernel<<<
+                        dim3(NTT::n >> 8, components), 256, 0, stream>>>(
                         temp, modulus, half, half_mod, inverse, dropped_first,
                         dropped_count, location_step, LogN);
                     HEONGPU_CUDA_CHECK(cudaGetLastError());
@@ -1895,19 +2073,20 @@ namespace heongpu
                 if (galois_elt != 0)
                 {
                     launch_stage<typename NTT::InverseLast>(
-                        divide_round_lastq_intt_kernel<LogN, true>, 2 * count,
-                        stream, input, error, temp, ct, output, intt_table,
-                        modulus, n_inverse, half_mod, inverse, plain,
-                        dropped_count, location_step, count, ct_components,
-                        galois_elt);
+                        divide_round_lastq_intt_kernel<LogN, true>,
+                        components * count, stream, input, error, temp, ct,
+                        output, intt_table, modulus, n_inverse, half_mod,
+                        inverse, plain, dropped_count, location_step, count,
+                        ct_components, galois_elt);
                 }
                 else
                 {
                     launch_stage<typename NTT::InverseLast>(
-                        divide_round_lastq_intt_kernel<LogN, false>, 2 * count,
-                        stream, input, error, temp, ct, output, intt_table,
-                        modulus, n_inverse, half_mod, inverse, plain,
-                        dropped_count, location_step, count, ct_components, 0);
+                        divide_round_lastq_intt_kernel<LogN, false>,
+                        components * count, stream, input, error, temp, ct,
+                        output, intt_table, modulus, n_inverse, half_mod,
+                        inverse, plain, dropped_count, location_step, count,
+                        ct_components, 0);
                 }
                 HEONGPU_CUDA_CHECK(cudaGetLastError());
             });
@@ -2057,7 +2236,7 @@ namespace heongpu
         divide_round_lastq_intt(pk_u, error, nullptr, output, dropped,
                                 intt_table, modulus, n_inverse, half, half_mod,
                                 inverse, plain, q_size, p_size, extended,
-                                q_size, 0, 0, n_power, stream);
+                                q_size, 2, 0, 0, n_power, stream);
     }
 
     void decryption_intt(const Data64* ct0, const Data64* ct1,
@@ -2154,6 +2333,71 @@ namespace heongpu
                                    ntt_table, modulus);
                                HEONGPU_CUDA_CHECK(cudaGetLastError());
                            });
+    }
+
+    void bsgs_baby_steps(const Data64* digits, const Data64* c,
+                         const Data64* P_mod_q, const BSGSBabySteps& steps,
+                         Modulus64* modulus, int digit_count, int count,
+                         int extended, int depth, int key_extended, int n_power,
+                         cudaStream_t stream)
+    {
+        bsgs_baby_step_kernel<<<dim3((1 << n_power) >> 8, extended), 256, 0,
+                                stream>>>(digits, c, P_mod_q, steps, modulus,
+                                          count, extended, depth, digit_count,
+                                          key_extended, n_power);
+        HEONGPU_CUDA_CHECK(cudaGetLastError());
+    }
+
+    void bsgs_inner_product(const BSGSInnerProduct& inner, Data64* output,
+                            bool accumulate, Modulus64* modulus, int count,
+                            int extended, int depth, int n_power,
+                            cudaStream_t stream)
+    {
+        bsgs_inner_product_kernel<<<dim3((1 << n_power) >> 8, extended), 256, 0,
+                                    stream>>>(inner, output, modulus, count,
+                                              extended, depth, accumulate,
+                                              n_power);
+        HEONGPU_CUDA_CHECK(cudaGetLastError());
+    }
+
+    void bsgs_inner_product_intt(const BSGSInnerProduct& inner, Data64* u0,
+                                 Data64* u1, const Data64* intt_table,
+                                 Modulus64* modulus, int count, int extended,
+                                 int depth, int n_power, cudaStream_t stream)
+    {
+        dispatch_ring_size(n_power,
+                           [&](auto log_n)
+                           {
+                               constexpr int LogN = decltype(log_n)::value;
+                               using NTT = FusedNTT<LogN>;
+                               launch_stage<typename NTT::InverseFirst>(
+                                   bsgs_inner_product_intt_kernel<LogN>,
+                                   extended, stream, inner, u0, u1, intt_table,
+                                   modulus, count, extended, depth);
+                               HEONGPU_CUDA_CHECK(cudaGetLastError());
+                           });
+    }
+
+    void keyswitch_multiply_accumulate_rotate_ntt(
+        const Data64* digits, const Data64* key, Data64* accumulator,
+        const Data64* addend, int galois_elt_inverse, const Data64* ntt_table,
+        Modulus64* modulus, int digit_count, int count, int extended, int depth,
+        int key_extended, int n_power, cudaStream_t stream)
+    {
+        dispatch_ring_size(
+            n_power,
+            [&](auto log_n)
+            {
+                constexpr int LogN = decltype(log_n)::value;
+                using NTT = FusedNTT<LogN>;
+                launch_stage<typename NTT::ForwardLast>(
+                    keyswitch_multiply_accumulate_ntt_kernel<LogN, false, false,
+                                                             true>,
+                    extended, stream, digits, key, accumulator, ntt_table,
+                    nullptr, modulus, count, extended, depth, digit_count,
+                    key_extended, addend, galois_elt_inverse);
+                HEONGPU_CUDA_CHECK(cudaGetLastError());
+            });
     }
 
 } // namespace heongpu
