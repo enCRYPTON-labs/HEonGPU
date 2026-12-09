@@ -1489,27 +1489,28 @@ namespace heongpu
         int current_rns_mod_count = context_->Q_prime_size - depth;
         int d = context_->d_leveled->operator[](depth);
 
-        if (context_->P_size == 1)
+        DecompositionTables tables;
+        if (context_->P_size > 1)
         {
-            decompose_ntt(c1, digits, context_->ntt_table_->data(),
-                          context_->modulus_->data(), nullptr, nullptr, nullptr,
-                          nullptr, nullptr, d, current_decomp_count,
-                          current_rns_mod_count, depth, true, true, last_stage,
-                          context_->n_power, stream);
-            return;
+            tables.base_change_matrix =
+                context_->base_change_matrix_D_to_Qtilda_leveled->at(depth)
+                    .data();
+            tables.base_change_matrix_shoup =
+                context_->base_change_matrix_D_to_Qtilda_leveled_shoup
+                    ->at(depth)
+                    .data();
+            tables.Mi_inv =
+                context_->Mi_inv_D_to_Qtilda_leveled->at(depth).data();
+            tables.prod = context_->prod_D_to_Qtilda_leveled->at(depth).data();
+            tables.prod_shoup =
+                context_->prod_D_to_Qtilda_leveled_shoup->at(depth).data();
+            tables.I_j = context_->I_j_leveled->at(depth).data();
+            tables.I_location = context_->I_location_leveled->at(depth).data();
         }
-
-        decompose_ntt(
-            c1, digits, context_->ntt_table_->data(),
-            context_->modulus_->data(),
-            context_->base_change_matrix_D_to_Qtilda_leveled->operator[](depth)
-                .data(),
-            context_->Mi_inv_D_to_Qtilda_leveled->operator[](depth).data(),
-            context_->prod_D_to_Qtilda_leveled->operator[](depth).data(),
-            context_->I_j_leveled->operator[](depth).data(),
-            context_->I_location_leveled->operator[](depth).data(), d,
-            current_decomp_count, current_rns_mod_count, depth, false, true,
-            last_stage, context_->n_power, stream);
+        decompose_ntt(c1, digits, context_->ntt_table_->data(),
+                      context_->modulus_->data(), tables, d,
+                      current_decomp_count, current_rns_mod_count, depth,
+                      last_stage, context_->n_power, stream);
     }
 
     __host__ void HEOperator<Scheme::CKKS>::multiply_accumulate_ckks(

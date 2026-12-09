@@ -247,6 +247,11 @@ namespace heongpu
             Mi_inv_D_to_Qtilda_leveled;
         std::shared_ptr<std::vector<DeviceVector<Data64>>>
             prod_D_to_Qtilda_leveled;
+        // Shoup constants of the two tables above.
+        std::shared_ptr<std::vector<DeviceVector<Data64>>>
+            base_change_matrix_D_to_Qtilda_leveled_shoup;
+        std::shared_ptr<std::vector<DeviceVector<Data64>>>
+            prod_D_to_Qtilda_leveled_shoup;
 
         std::shared_ptr<std::vector<DeviceVector<int>>> I_j_leveled;
         std::shared_ptr<std::vector<DeviceVector<int>>> I_location_leveled;

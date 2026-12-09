@@ -275,6 +275,16 @@ namespace heongpu
 
     // Inverse of the Galois element galois_elt modulo 2n.
     int galois_elt_inverse(int galois_elt, int n);
+
+    // Shoup constants floor(w * 2^64 / q) of the ModUp tables of a level
+    // (count Q primes, extended limbs; limb r has prime r, or r + depth for
+    // the P primes): matrix entry I_location_j * extended + r * I_j + i and
+    // prod entry r + j * extended belong to limb r.
+    void decomposition_shoup_tables(
+        const std::vector<Data64>& matrix, const std::vector<Data64>& prod,
+        const std::vector<Modulus64>& primes, const std::vector<int>& I_j,
+        const std::vector<int>& I_location, int count, int extended, int depth,
+        std::vector<Data64>& matrix_shoup, std::vector<Data64>& prod_shoup);
     int calculate_bit_size(Data64 number);
 
     bool is_power_of_two(size_t number);

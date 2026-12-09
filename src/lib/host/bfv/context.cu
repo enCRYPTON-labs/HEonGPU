@@ -733,6 +733,19 @@ namespace heongpu
             std::vector<int> I_location_inner = pool.I_location();
             I_location_ = std::make_shared<DeviceVector<int>>(I_location_inner);
 
+            std::vector<Data64> matrix_shoup;
+            std::vector<Data64> prod_shoup;
+            if (P_size > 1)
+                decomposition_shoup_tables(
+                    base_change_matrix_D_to_Q_tilda_inner,
+                    prod_D_to_Q_tilda_inner, prime_vector_, I_j_inner,
+                    I_location_inner, Q_size, Q_prime_size, 0, matrix_shoup,
+                    prod_shoup);
+            base_change_matrix_D_to_Q_tilda_shoup_ =
+                std::make_shared<DeviceVector<Data64>>(matrix_shoup);
+            prod_D_to_Q_tilda_shoup_ =
+                std::make_shared<DeviceVector<Data64>>(prod_shoup);
+
             std::vector<int> Sk_pair_inner = pool.sk_pair();
             Sk_pair_ = std::make_shared<DeviceVector<int>>(Sk_pair_inner);
 

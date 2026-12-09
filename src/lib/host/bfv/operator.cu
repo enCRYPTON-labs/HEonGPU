@@ -497,14 +497,22 @@ namespace heongpu
     __host__ void HEOperator<Scheme::BFV>::decompose_ntt_bfv(
         const Data64* c1, Data64* digits, bool last_stage, cudaStream_t stream)
     {
+        DecompositionTables tables;
+        if (context_->P_size > 1)
+        {
+            tables.base_change_matrix =
+                context_->base_change_matrix_D_to_Q_tilda_->data();
+            tables.base_change_matrix_shoup =
+                context_->base_change_matrix_D_to_Q_tilda_shoup_->data();
+            tables.Mi_inv = context_->Mi_inv_D_to_Q_tilda_->data();
+            tables.prod = context_->prod_D_to_Q_tilda_->data();
+            tables.prod_shoup = context_->prod_D_to_Q_tilda_shoup_->data();
+            tables.I_j = context_->I_j_->data();
+            tables.I_location = context_->I_location_->data();
+        }
         decompose_ntt(c1, digits, context_->ntt_table_->data(),
-                      context_->modulus_->data(),
-                      context_->base_change_matrix_D_to_Q_tilda_->data(),
-                      context_->Mi_inv_D_to_Q_tilda_->data(),
-                      context_->prod_D_to_Q_tilda_->data(),
-                      context_->I_j_->data(), context_->I_location_->data(),
-                      context_->d, context_->Q_size, context_->Q_prime_size, 0,
-                      context_->P_size == 1, false, last_stage,
+                      context_->modulus_->data(), tables, context_->d,
+                      context_->Q_size, context_->Q_prime_size, 0, last_stage,
                       context_->n_power, stream);
     }
 

@@ -14,6 +14,16 @@
 
 namespace heongpu
 {
+    // Product with a constant w modulo q by Shoup's method, with
+    // shoup = floor(w * 2^64 / q). The result is canonical, so it equals that
+    // of OPERATOR_GPU_64::mult for any x < 2^64 (q below 2^62).
+    __device__ __forceinline__ Data64 shoup_mult(Data64 x, Data64 w,
+                                                 Data64 shoup, Data64 q)
+    {
+        const Data64 r = x * w - __umul64hi(x, shoup) * q;
+        return (r >= q) ? r - q : r;
+    }
+
     // Modulus index of limb r of the extended basis Q_l * P at level depth.
     __device__ __forceinline__ int extended_prime(int r, int count, int depth)
     {
@@ -55,13 +65,14 @@ namespace heongpu
     // limb r of digit j). OnePrime: every digit is one prime, lifted to its
     // centered representative. Otherwise c1 holds the partial products and
     // overflow the estimates of decompose_partials_kernel, and limb r is
-    // sum_i partial_i * matrix_ri - overflow * prod_r; with ReducePartials
-    // (CKKS) the partials are first reduced modulo the prime of limb r.
-    template <int LogN, bool OnePrime, bool ReducePartials>
+    // sum_i partial_i * matrix_ri - overflow * prod_r, with products by the
+    // Shoup constants of matrix and prod.
+    template <int LogN, bool OnePrime>
     __global__ void decompose_ntt_first_kernel(
         const Data64* c1, const Data64* overflow, Data64* digits,
         const Data64* ntt_table, Modulus64* modulus,
-        const Data64* base_change_matrix, const Data64* prod, const int* I_j_,
+        const Data64* base_change_matrix, const Data64* matrix_shoup,
+        const Data64* prod, const Data64* prod_shoup, const int* I_j_,
         const int* I_location_, int count, int extended, int depth)
     {
         using NTT = FusedNTT<LogN>;
@@ -97,22 +108,20 @@ namespace heongpu
             {
                 const int I_j = I_j_[digit];
                 const int I_location = I_location_[digit];
-                const Data64* matrix =
-                    base_change_matrix + (r * I_j) + (I_location * extended);
+                const int row = (r * I_j) + (I_location * extended);
                 Data64 sum = 0;
                 for (int i = 0; i < I_j; i++)
                 {
-                    Data64 term = c1[(size_t(I_location + i) << LogN) + j];
-                    if constexpr (ReducePartials)
-                    {
-                        term = OPERATOR_GPU_64::reduce_forced(term, q);
-                    }
-                    term = OPERATOR_GPU_64::mult(term, matrix[i], q);
+                    const Data64 term =
+                        shoup_mult(c1[(size_t(I_location + i) << LogN) + j],
+                                   base_change_matrix[row + i],
+                                   matrix_shoup[row + i], q.value);
                     sum = OPERATOR_GPU_64::add(sum, term, q);
                 }
+                const int column = r + (digit * extended);
                 const Data64 r_mul =
-                    OPERATOR_GPU_64::mult(overflow[(size_t(digit) << LogN) + j],
-                                          prod[r + (digit * extended)], q);
+                    shoup_mult(overflow[(size_t(digit) << LogN) + j],
+                               prod[column], prod_shoup[column], q.value);
                 result = OPERATOR_GPU_64::sub(sum, r_mul, q);
             }
             shared_memory[entries.position[e]] = result;
@@ -230,16 +239,6 @@ namespace heongpu
                 out1[index[e]] = sum1[e];
             }
         }
-    }
-
-    // Product with a constant w modulo q by Shoup's method, with
-    // shoup = floor(w * 2^64 / q). The result is canonical, so it equals that
-    // of OPERATOR_GPU_64::mult for any x < 2^64 (q below 2^62).
-    __device__ __forceinline__ Data64 shoup_mult(Data64 x, Data64 w,
-                                                 Data64 shoup, Data64 q)
-    {
-        const Data64 r = x * w - __umul64hi(x, shoup) * q;
-        return (r >= q) ? r - q : r;
     }
 
     // Output limbs per thread in the base conversions of the BFV product.
@@ -1761,12 +1760,9 @@ namespace heongpu
 
     void decompose_ntt(const Data64* c1, Data64* digits,
                        const Data64* ntt_table, Modulus64* modulus,
-                       const Data64* base_change_matrix, const Data64* Mi_inv,
-                       const Data64* prod, const int* I_j,
-                       const int* I_location, int digit_count, int count,
-                       int extended, int depth, bool one_prime,
-                       bool reduce_partials, bool last_stage, int n_power,
-                       cudaStream_t stream)
+                       const DecompositionTables& tables, int digit_count,
+                       int count, int extended, int depth, bool last_stage,
+                       int n_power, cudaStream_t stream)
     {
         dispatch_ring_size(
             n_power,
@@ -1775,12 +1771,12 @@ namespace heongpu
                 constexpr int LogN = decltype(log_n)::value;
                 using NTT = FusedNTT<LogN>;
                 const int batch = digit_count * extended;
-                if (one_prime)
+                if (!tables.base_change_matrix)
                 {
                     launch_stage<typename NTT::ForwardFirst>(
-                        decompose_ntt_first_kernel<LogN, true, true>, batch,
-                        stream, c1, nullptr, digits, ntt_table, modulus,
-                        base_change_matrix, prod, I_j, I_location, count,
+                        decompose_ntt_first_kernel<LogN, true>, batch, stream,
+                        c1, nullptr, digits, ntt_table, modulus, nullptr,
+                        nullptr, nullptr, nullptr, nullptr, nullptr, count,
                         extended, depth);
                 }
                 else
@@ -1791,26 +1787,16 @@ namespace heongpu
                         partials.data() + (size_t(count) << LogN);
                     decompose_partials_kernel<<<dim3(NTT::n >> 8, digit_count),
                                                 256, 0, stream>>>(
-                        c1, partials.data(), overflow, modulus, Mi_inv, I_j,
-                        I_location, LogN);
+                        c1, partials.data(), overflow, modulus, tables.Mi_inv,
+                        tables.I_j, tables.I_location, LogN);
                     HEONGPU_CUDA_CHECK(cudaGetLastError());
-                    auto convert = [&](auto reduce)
-                    {
-                        launch_stage<typename NTT::ForwardFirst>(
-                            decompose_ntt_first_kernel<LogN, false,
-                                                       decltype(reduce)::value>,
-                            batch, stream, partials.data(), overflow, digits,
-                            ntt_table, modulus, base_change_matrix, prod, I_j,
-                            I_location, count, extended, depth);
-                    };
-                    if (reduce_partials)
-                    {
-                        convert(std::true_type());
-                    }
-                    else
-                    {
-                        convert(std::false_type());
-                    }
+                    launch_stage<typename NTT::ForwardFirst>(
+                        decompose_ntt_first_kernel<LogN, false>, batch, stream,
+                        partials.data(), overflow, digits, ntt_table, modulus,
+                        tables.base_change_matrix,
+                        tables.base_change_matrix_shoup, tables.prod,
+                        tables.prod_shoup, tables.I_j, tables.I_location, count,
+                        extended, depth);
                 }
                 HEONGPU_CUDA_CHECK(cudaGetLastError());
 

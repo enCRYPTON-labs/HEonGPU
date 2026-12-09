@@ -225,6 +225,41 @@ namespace heongpu
         return int(result);
     }
 
+    void decomposition_shoup_tables(
+        const std::vector<Data64>& matrix, const std::vector<Data64>& prod,
+        const std::vector<Modulus64>& primes, const std::vector<int>& I_j,
+        const std::vector<int>& I_location, int count, int extended, int depth,
+        std::vector<Data64>& matrix_shoup, std::vector<Data64>& prod_shoup)
+    {
+        auto shoup = [&](Data64 w, int r)
+        {
+            const Data64 q = primes[(r < count) ? r : (r + depth)].value;
+            return static_cast<Data64>(
+                (static_cast<unsigned __int128>(w) << 64) / q);
+        };
+        matrix_shoup.assign(matrix.size(), 0);
+        prod_shoup.assign(prod.size(), 0);
+        for (size_t digit = 0; digit < I_j.size(); digit++)
+        {
+            for (int r = 0; r < extended; r++)
+            {
+                const size_t row = size_t(r) * I_j[digit] +
+                                   size_t(I_location[digit]) * extended;
+                if (row + I_j[digit] > matrix.size() ||
+                    r + digit * extended >= prod.size())
+                {
+                    throw std::logic_error("ModUp table size mismatch");
+                }
+                for (int i = 0; i < I_j[digit]; i++)
+                {
+                    matrix_shoup[row + i] = shoup(matrix[row + i], r);
+                }
+                const size_t column = r + digit * extended;
+                prod_shoup[column] = shoup(prod[column], r);
+            }
+        }
+    }
+
     int calculate_bit_size(Data64 input)
     {
         return (int) log2(input) + 1;

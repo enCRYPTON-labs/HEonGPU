@@ -17,25 +17,33 @@ namespace heongpu
         int current_decomp_mod_count, int current_rns_mod_count,
         int iteration_count1, int iteration_count2, int level, int n_power);
 
+    // The ModUp tables of decompose_ntt at a level: base conversion of the
+    // digits of several primes (I_j primes from I_location for digit j) with
+    // Shoup constants. Without base_change_matrix every digit is one prime.
+    struct DecompositionTables
+    {
+        const Data64* base_change_matrix = nullptr;
+        const Data64* base_change_matrix_shoup = nullptr;
+        const Data64* Mi_inv = nullptr;
+        const Data64* prod = nullptr;
+        const Data64* prod_shoup = nullptr;
+        const int* I_j = nullptr;
+        const int* I_location = nullptr;
+    };
+
     /**
      * @brief ModUp of c1 (count limbs in coefficient form) to the extended
      * basis Q_l * P (extended limbs; limb r has prime r, or r + depth for the
      * P primes) and the NTT of each digit limb. digits gets digit_count x
      * extended polynomials; without last_stage only the first NTT stage is
-     * done, for keyswitch_multiply_accumulate_ntt. one_prime selects digits
-     * of one prime, lifted to their centered representative; the base
-     * conversion tables are for digits of several primes, whose partial
-     * products are reduced modulo the output prime with reduce_partials
-     * (CKKS) and used as they are otherwise (BFV).
+     * done, for keyswitch_multiply_accumulate_ntt. Digits of one prime are
+     * lifted to their centered representative.
      */
     void decompose_ntt(const Data64* c1, Data64* digits,
                        const Data64* ntt_table, Modulus64* modulus,
-                       const Data64* base_change_matrix, const Data64* Mi_inv,
-                       const Data64* prod, const int* I_j,
-                       const int* I_location, int digit_count, int count,
-                       int extended, int depth, bool one_prime,
-                       bool reduce_partials, bool last_stage, int n_power,
-                       cudaStream_t stream);
+                       const DecompositionTables& tables, int digit_count,
+                       int count, int extended, int depth, bool last_stage,
+                       int n_power, cudaStream_t stream);
 
     /**
      * @brief Ends the NTT of digits from decompose_ntt without last_stage

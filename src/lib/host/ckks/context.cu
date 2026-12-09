@@ -526,6 +526,10 @@ namespace heongpu
                 std::make_shared<std::vector<DeviceVector<Data64>>>();
             prod_D_to_Qtilda_leveled =
                 std::make_shared<std::vector<DeviceVector<Data64>>>();
+            base_change_matrix_D_to_Qtilda_leveled_shoup =
+                std::make_shared<std::vector<DeviceVector<Data64>>>();
+            prod_D_to_Qtilda_leveled_shoup =
+                std::make_shared<std::vector<DeviceVector<Data64>>>();
             I_j_leveled = std::make_shared<std::vector<DeviceVector<int>>>();
             I_location_leveled =
                 std::make_shared<std::vector<DeviceVector<int>>>();
@@ -549,6 +553,19 @@ namespace heongpu
                     std::move(Mi_inv_D_to_Qtilda_leveled_inner));
                 prod_D_to_Qtilda_leveled->push_back(
                     std::move(prod_D_to_Qtilda_leveled_inner));
+
+                std::vector<Data64> matrix_shoup;
+                std::vector<Data64> prod_shoup;
+                if (P_size > 1)
+                    decomposition_shoup_tables(
+                        base_change_matrix_D_to_Qtilda_vec[pool_lp],
+                        prod_D_to_Qtilda_vec[pool_lp], prime_vector_,
+                        I_j_vec[pool_lp], I_location_vec[pool_lp],
+                        Q_size - pool_lp, Q_prime_size - pool_lp, pool_lp,
+                        matrix_shoup, prod_shoup);
+                base_change_matrix_D_to_Qtilda_leveled_shoup->emplace_back(
+                    matrix_shoup);
+                prod_D_to_Qtilda_leveled_shoup->emplace_back(prod_shoup);
 
                 DeviceVector<int> I_j_vec_inner(I_j_vec[pool_lp]);
                 DeviceVector<int> I_location_vec_inner(I_location_vec[pool_lp]);
