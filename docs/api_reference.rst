@@ -201,6 +201,9 @@ Data and Cryptographic Classes
 
             // Key-switching and modulus management operations
             void relinearize_inplace(Ciphertext<scheme_type>& ctxt, const Relinkey<scheme_type>& rlk);
+            // CKKS: multiply and relinearize (and rescale) in one operation, with the same result
+            void multiply_relinearize(const Ciphertext<Scheme::CKKS>& ctxt1, const Ciphertext<Scheme::CKKS>& ctxt2, Ciphertext<Scheme::CKKS>& result, const Relinkey<Scheme::CKKS>& rlk);
+            void multiply_relinearize_rescale(const Ciphertext<Scheme::CKKS>& ctxt1, const Ciphertext<Scheme::CKKS>& ctxt2, Ciphertext<Scheme::CKKS>& result, const Relinkey<Scheme::CKKS>& rlk);
             void rotate_inplace(Ciphertext<Scheme::CKKS>& ctxt, const Galoiskey<Scheme::CKKS>& gk, int steps);  // CKKS
             void rotate_rows_inplace(Ciphertext<Scheme::BFV>& ctxt, const Galoiskey<Scheme::BFV>& gk, int steps);  // BFV, both rows
             void rescale_inplace(Ciphertext<Scheme::CKKS>& ctxt); // CKKS only
