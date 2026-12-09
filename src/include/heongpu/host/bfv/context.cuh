@@ -255,6 +255,8 @@ namespace heongpu
 
         std::shared_ptr<DeviceVector<Data64>> base_change_matrix_q_;
         std::shared_ptr<DeviceVector<Data64>> base_change_matrix_msk_;
+        std::shared_ptr<DeviceVector<Data64>> base_change_matrix_Bsk_shoup_;
+        std::shared_ptr<DeviceVector<Data64>> base_change_matrix_q_shoup_;
 
         std::shared_ptr<DeviceVector<Data64>> inv_punctured_prod_mod_B_array_;
         Data64 inv_prod_B_mod_m_sk_;

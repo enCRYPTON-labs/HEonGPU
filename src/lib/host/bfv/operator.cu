@@ -406,76 +406,37 @@ namespace heongpu
                                            stream);
 
         DeviceVector<Data64> temp_mul(
-            (4 * context_->n * (context_->bsk_modulus + context_->Q_size)) +
-                (3 * context_->n * (context_->bsk_modulus + context_->Q_size)),
+            7 * context_->n * (context_->bsk_modulus + context_->Q_size),
             stream);
-        Data64* temp1_mul = temp_mul.data();
-        Data64* temp2_mul =
-            temp1_mul +
-            (4 * context_->n * (context_->bsk_modulus + context_->Q_size));
 
-        fast_convertion<<<dim3((context_->n >> 8), 4, 1), 256, 0, stream>>>(
-            input1.data(), input2.data(), temp1_mul, context_->modulus_->data(),
-            context_->base_Bsk_->data(), context_->m_tilde_,
+        const BFVMultiplicationTables tables{
+            context_->modulus_->data(),
+            context_->base_Bsk_->data(),
+            context_->q_Bsk_merge_modulus_->data(),
+            context_->q_Bsk_merge_ntt_tables_->data(),
+            context_->q_Bsk_merge_intt_tables_->data(),
+            context_->q_Bsk_n_inverse_->data(),
+            context_->m_tilde_,
             context_->inv_prod_q_mod_m_tilde_,
             context_->inv_m_tilde_mod_Bsk_->data(),
             context_->prod_q_mod_Bsk_->data(),
             context_->base_change_matrix_Bsk_->data(),
+            context_->base_change_matrix_Bsk_shoup_->data(),
             context_->base_change_matrix_m_tilde_->data(),
             context_->inv_punctured_prod_mod_base_array_->data(),
-            context_->n_power, context_->Q_size, context_->bsk_modulus);
-        HEONGPU_CUDA_CHECK(cudaGetLastError());
-
-        gpuntt::ntt_rns_configuration<Data64> cfg_ntt = {
-            .n_power = context_->n_power,
-            .ntt_type = gpuntt::FORWARD,
-            .ntt_layout = gpuntt::PerPolynomial,
-            .reduction_poly = gpuntt::ReductionPolynomial::X_N_plus,
-            .stream = stream};
-
-        gpuntt::ntt_rns_configuration<Data64> cfg_intt = {
-            .n_power = context_->n_power,
-            .ntt_type = gpuntt::INVERSE,
-            .ntt_layout = gpuntt::PerPolynomial,
-            .reduction_poly = gpuntt::ReductionPolynomial::X_N_plus,
-            .mod_inverse = context_->q_Bsk_n_inverse_->data(),
-            .stream = stream};
-
-        gpuntt::GPU_NTT_Inplace(
-            temp1_mul, context_->q_Bsk_merge_ntt_tables_->data(),
-            context_->q_Bsk_merge_modulus_->data(), cfg_ntt,
-            ((context_->bsk_modulus + context_->Q_size) * 4),
-            (context_->bsk_modulus + context_->Q_size));
-
-        cross_multiplication<<<dim3((context_->n >> 8),
-                                    (context_->bsk_modulus + context_->Q_size),
-                                    1),
-                               256, 0, stream>>>(
-            temp1_mul,
-            temp1_mul + (((context_->bsk_modulus + context_->Q_size) * 2) *
-                         context_->n),
-            temp2_mul, context_->q_Bsk_merge_modulus_->data(),
-            context_->n_power, (context_->bsk_modulus + context_->Q_size));
-        HEONGPU_CUDA_CHECK(cudaGetLastError());
-
-        gpuntt::GPU_INTT_Inplace(
-            temp2_mul, context_->q_Bsk_merge_intt_tables_->data(),
-            context_->q_Bsk_merge_modulus_->data(), cfg_intt,
-            (3 * (context_->bsk_modulus + context_->Q_size)),
-            (context_->bsk_modulus + context_->Q_size));
-
-        fast_floor<<<dim3((context_->n >> 8), 3, 1), 256, 0, stream>>>(
-            temp2_mul, output_memory.data(), context_->modulus_->data(),
-            context_->base_Bsk_->data(), context_->plain_modulus_,
-            context_->inv_punctured_prod_mod_base_array_->data(),
-            context_->base_change_matrix_Bsk_->data(),
+            context_->plain_modulus_,
             context_->inv_prod_q_mod_Bsk_->data(),
             context_->inv_punctured_prod_mod_B_array_->data(),
             context_->base_change_matrix_q_->data(),
+            context_->base_change_matrix_q_shoup_->data(),
             context_->base_change_matrix_msk_->data(),
-            context_->inv_prod_B_mod_m_sk_, context_->prod_B_mod_q_->data(),
-            context_->n_power, context_->Q_size, context_->bsk_modulus);
-        HEONGPU_CUDA_CHECK(cudaGetLastError());
+            context_->inv_prod_B_mod_m_sk_,
+            context_->prod_B_mod_q_->data(),
+            context_->Q_size,
+            context_->bsk_modulus};
+        bfv_multiplication_ntt(input1.data(), input2.data(),
+                               output_memory.data(), temp_mul.data(), tables,
+                               context_->n_power, stream);
 
         output.memory_set(std::move(output_memory));
     }

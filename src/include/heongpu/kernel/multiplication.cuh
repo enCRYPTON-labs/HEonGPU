@@ -18,28 +18,53 @@ namespace heongpu
                                          Modulus64* modulus, int n_power,
                                          int decomp_size);
 
-    __global__ void
-    fast_convertion(Data64* in1, Data64* in2, Data64* out1, Modulus64* ibase,
-                    Modulus64* obase, Modulus64 m_tilde,
-                    Data64 inv_prod_q_mod_m_tilde, Data64* inv_m_tilde_mod_Bsk,
-                    Data64* prod_q_mod_Bsk, Data64* base_change_matrix_Bsk,
-                    Data64* base_change_matrix_m_tilde,
-                    Data64* inv_punctured_prod_mod_base_array, int n_power,
-                    int ibase_size, int obase_size);
-
-    __global__ void fast_floor(
-        Data64* in_baseq_Bsk, Data64* out1, Modulus64* ibase, Modulus64* obase,
-        Modulus64 plain_modulus, Data64* inv_punctured_prod_mod_base_array,
-        Data64* base_change_matrix_Bsk, Data64* inv_prod_q_mod_Bsk,
-        Data64* inv_punctured_prod_mod_B_array, Data64* base_change_matrix_q,
-        Data64* base_change_matrix_msk, Data64 inv_prod_B_mod_m_sk,
-        Data64* prod_B_mod_q, int n_power, int ibase_size, int obase_size);
-
     __global__ void threshold_kernel(Data64* plain_in, Data64* output,
                                      Modulus64* modulus,
                                      Data64* plain_upper_half_increment,
                                      Data64 plain_upper_half_threshold,
                                      int n_power, int decomp_size);
+
+    // The tables of the BFV ciphertext product (BEHZ): the Q moduli, the Bsk
+    // moduli (m_sk last), m_tilde, the Q * Bsk moduli of the NTT and the
+    // base conversion constants of the context.
+    struct BFVMultiplicationTables
+    {
+        Modulus64* q_modulus;
+        Modulus64* bsk_modulus;
+        Modulus64* q_bsk_modulus;
+        const Data64* q_bsk_ntt_table;
+        const Data64* q_bsk_intt_table;
+        const Data64* q_bsk_n_inverse;
+        Modulus64 m_tilde;
+        Data64 inv_prod_q_mod_m_tilde;
+        const Data64* inv_m_tilde_mod_bsk;
+        const Data64* prod_q_mod_bsk;
+        const Data64* base_change_matrix_bsk;
+        const Data64* base_change_matrix_bsk_shoup;
+        const Data64* base_change_matrix_m_tilde;
+        const Data64* inv_punctured_prod_mod_q;
+        Modulus64 plain_modulus;
+        const Data64* inv_prod_q_mod_bsk;
+        const Data64* inv_punctured_prod_mod_b;
+        const Data64* base_change_matrix_q;
+        const Data64* base_change_matrix_q_shoup;
+        const Data64* base_change_matrix_m_sk;
+        Data64 inv_prod_b_mod_m_sk;
+        const Data64* prod_b_mod_q;
+        int q_size;
+        int bsk_size;
+    };
+
+    /**
+     * @brief Product of two BFV ciphertexts in coefficient form (BEHZ):
+     * the extension of both to Q * Bsk, the tensor product in the NTT domain
+     * and the scaling by t/Q back to Q (Shenoy-Kumaresan). output gets
+     * 3 x q_size limbs; temp holds 7 x (q_size + bsk_size) polynomials.
+     */
+    void bfv_multiplication_ntt(const Data64* in1, const Data64* in2,
+                                Data64* output, Data64* temp,
+                                const BFVMultiplicationTables& tables,
+                                int n_power, cudaStream_t stream);
 
     /**
      * @brief Product of a ciphertext and a plaintext, both in coefficient

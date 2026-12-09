@@ -113,6 +113,16 @@ namespace heongpu
         return size_t(bytes);
     }
 
+    // Streaming multiprocessors of the current device.
+    inline int multiprocessor_count()
+    {
+        int device = 0;
+        int count = 0;
+        cudaGetDevice(&device);
+        cudaDeviceGetAttribute(&count, cudaDevAttrMultiProcessorCount, device);
+        return count;
+    }
+
     // Calls f(std::integral_constant<int, LogN>()) for ring size 2^n_power.
     template <typename F> void dispatch_ring_size(int n_power, F&& f)
     {

@@ -620,6 +620,29 @@ namespace heongpu
             base_change_matrix_q_ =
                 std::make_shared<DeviceVector<Data64>>(base_matrix_Bsk_q);
 
+            // Shoup constants floor(w * 2^64 / q) of the conversion matrices
+            // q -> Bsk (row i modulo Bsk prime i) and B -> q (row i modulo
+            // q_i), for products with them in the ciphertext product.
+            auto shoup_rows = [](const std::vector<Data64>& matrix,
+                                 const std::vector<Modulus64>& moduli,
+                                 int columns)
+            {
+                std::vector<Data64> shoup(matrix.size());
+                for (size_t e = 0; e < matrix.size(); e++)
+                {
+                    shoup[e] = static_cast<Data64>(
+                        (static_cast<unsigned __int128>(matrix[e]) << 64) /
+                        moduli[e / columns].value);
+                }
+                return shoup;
+            };
+            base_change_matrix_Bsk_shoup_ =
+                std::make_shared<DeviceVector<Data64>>(
+                    shoup_rows(base_matrix_q_Bsk, base_Bsk_mod, Q_size));
+            base_change_matrix_q_shoup_ =
+                std::make_shared<DeviceVector<Data64>>(shoup_rows(
+                    base_matrix_Bsk_q, prime_vector_, bsk_modulus - 1));
+
             base_change_matrix_msk_ =
                 std::make_shared<DeviceVector<Data64>>(base_change_matrix_msk);
 
