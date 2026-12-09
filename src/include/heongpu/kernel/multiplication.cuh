@@ -67,6 +67,15 @@ namespace heongpu
                                 int n_power, cudaStream_t stream);
 
     /**
+     * @brief Coefficient form of the c2 of the product of in1 and in2 (count
+     * limbs per component, NTT domain), as the INTT of [a1 * b1]_q.
+     */
+    void multiply_c2_intt(const Data64* in1, const Data64* in2, Data64* output,
+                          const Data64* intt_table, Modulus64* modulus,
+                          const Data64* n_inverse, int count, int n_power,
+                          cudaStream_t stream);
+
+    /**
      * @brief Product of a ciphertext and a plaintext, both in coefficient
      * form, through the NTT domain: the plaintext (modulo t) is lifted to the
      * Q moduli as threshold_kernel does. temp holds 3 * decomp_size

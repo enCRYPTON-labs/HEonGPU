@@ -175,21 +175,40 @@ namespace heongpu
      * location_step - 1 - step). error, if given, is added before
      * the division (coefficient form, layout of input). Limb i of component
      * c of output gets the result, plus limb i of ct for the first
-     * ct_components components. With galois_elt_inverse != 0 the result is
+     * ct_components components; with ct2, the c0 and c1 of ct * ct2 (count
+     * limbs per component, NTT domain) instead. With galois_elt_inverse != 0
+     * the result is
      * permuted by the automorphism of the inverse of galois_elt_inverse
      * modulo 2N. output may be ct unless the result is permuted. temp holds
      * 2 * (count + dropped_count) polynomials.
      */
-    void divide_round_lastq_ntt(const Data64* input, const Data64* error,
-                                const Data64* ct, Data64* output, Data64* temp,
-                                const Data64* ntt_table,
-                                const Data64* intt_table, Modulus64* modulus,
-                                const Data64* n_inverse, const Data64* half,
-                                const Data64* half_mod, const Data64* inverse,
-                                int dropped_first, int dropped_count,
-                                int location_step, int count, int stride,
-                                int ct_components, int galois_elt_inverse,
-                                int n_power, cudaStream_t stream);
+    void divide_round_lastq_ntt(
+        const Data64* input, const Data64* error, const Data64* ct,
+        const Data64* ct2, Data64* output, Data64* temp,
+        const Data64* ntt_table, const Data64* intt_table, Modulus64* modulus,
+        const Data64* n_inverse, const Data64* half, const Data64* half_mod,
+        const Data64* inverse, int dropped_first, int dropped_count,
+        int location_step, int count, int stride, int ct_components,
+        int galois_elt_inverse, int n_power, cudaStream_t stream);
+
+    /**
+     * @brief divide_round_lastq_ntt without error and permutation, with ct
+     * (or ct * ct2) added to both components, followed by the rescaling by
+     * the last kept prime count - 1 (rescale_half, rescale_half_mod and
+     * rescale_inverse as half, half_mod and inverse for that prime). The
+     * result equals the two operations one after the other; output gets
+     * count - 1 limbs per component. temp holds 2 * (count + dropped_count)
+     * polynomials.
+     */
+    void divide_round_lastq_rescale_ntt(
+        const Data64* input, const Data64* ct, const Data64* ct2,
+        Data64* output, Data64* temp, const Data64* ntt_table,
+        const Data64* intt_table, Modulus64* modulus, const Data64* n_inverse,
+        const Data64* half, const Data64* half_mod, const Data64* inverse,
+        const Data64* rescale_half, const Data64* rescale_half_mod,
+        const Data64* rescale_inverse, int dropped_first, int dropped_count,
+        int location_step, int count, int stride, int n_power,
+        cudaStream_t stream);
 
     // TODO: Find efficient way!
     __global__ void global_memory_replace_kernel(Data64* input, Data64* output,

@@ -370,6 +370,20 @@ TEST(Inputs, CKKS_Operations_Leave_Their_Inputs)
                 "multiply", [&] { operators.multiply(x, y, out, options); }, x,
                 y);
             expect_unchanged(
+                "multiply_relinearize",
+                [&] {
+                    operators.multiply_relinearize(x, y, out, relin_key,
+                                                   options);
+                },
+                x, y, relin_key);
+            expect_unchanged(
+                "multiply_relinearize_rescale",
+                [&] {
+                    operators.multiply_relinearize_rescale(x, y, out, relin_key,
+                                                           options);
+                },
+                x, y, relin_key);
+            expect_unchanged(
                 "mod_drop", [&] { operators.mod_drop(x, out, options); }, x);
             expect_unchanged(
                 "rotate",
@@ -404,6 +418,13 @@ TEST(Inputs, CKKS_Operations_Leave_Their_Inputs)
                 expect_unchanged(
                     "multiply after rescaling",
                     [&] { operators.multiply(z, y, out, options); }, z, y);
+                expect_unchanged(
+                    "multiply_relinearize after rescaling",
+                    [&] {
+                        operators.multiply_relinearize(z, y, out, relin_key,
+                                                       options);
+                    },
+                    z, y, relin_key);
                 expect_unchanged(
                     "add_plain after rescaling",
                     [&] { operators.add_plain(z, plain_z, out, options); }, z,

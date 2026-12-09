@@ -1267,6 +1267,49 @@ namespace heongpu
         }
 
         /**
+         * @brief Multiplies two ciphertexts and relinearizes the product: the
+         * result of multiply followed by relinearize_inplace, without the
+         * three-component product in memory.
+         *
+         * @param input1 First input ciphertext to be multiplied.
+         * @param input2 Second input ciphertext to be multiplied.
+         * @param output Ciphertext where the relinearized product is stored.
+         * @param relin_key The Relinkey object used for relinearization.
+         */
+        __host__ void multiply_relinearize(
+            const Ciphertext<Scheme::CKKS>& input1,
+            const Ciphertext<Scheme::CKKS>& input2,
+            Ciphertext<Scheme::CKKS>& output,
+            const Relinkey<Scheme::CKKS>& relin_key,
+            const ExecutionOptions& options = ExecutionOptions())
+        {
+            multiply_relinearize_operation(input1, input2, output, relin_key,
+                                           false, options);
+        }
+
+        /**
+         * @brief Multiplies two ciphertexts, relinearizes the product and
+         * rescales it: the result of multiply, relinearize_inplace and
+         * rescale_inplace, with the rescaling inside the ModDown of the
+         * relinearization.
+         *
+         * @param input1 First input ciphertext to be multiplied.
+         * @param input2 Second input ciphertext to be multiplied.
+         * @param output Ciphertext where the rescaled product is stored.
+         * @param relin_key The Relinkey object used for relinearization.
+         */
+        __host__ void multiply_relinearize_rescale(
+            const Ciphertext<Scheme::CKKS>& input1,
+            const Ciphertext<Scheme::CKKS>& input2,
+            Ciphertext<Scheme::CKKS>& output,
+            const Relinkey<Scheme::CKKS>& relin_key,
+            const ExecutionOptions& options = ExecutionOptions())
+        {
+            multiply_relinearize_operation(input1, input2, output, relin_key,
+                                           true, options);
+        }
+
+        /**
          * @brief Rotates the slots of a ciphertext left by shift (right for a
          * negative shift) and stores the result in the output.
          *
@@ -2032,6 +2075,37 @@ namespace heongpu
         }
 
         /**
+         * @brief Returns the result of multiply_relinearize(input1, input2,
+         * output, relin_key).
+         */
+        __host__ Ciphertext<Scheme::CKKS> multiply_relinearize(
+            const Ciphertext<Scheme::CKKS>& input1,
+            const Ciphertext<Scheme::CKKS>& input2,
+            const Relinkey<Scheme::CKKS>& relin_key,
+            const ExecutionOptions& options = ExecutionOptions())
+        {
+            Ciphertext<Scheme::CKKS> output(context_, options);
+            multiply_relinearize(input1, input2, output, relin_key, options);
+            return output;
+        }
+
+        /**
+         * @brief Returns the result of multiply_relinearize_rescale(input1,
+         * input2, output, relin_key).
+         */
+        __host__ Ciphertext<Scheme::CKKS> multiply_relinearize_rescale(
+            const Ciphertext<Scheme::CKKS>& input1,
+            const Ciphertext<Scheme::CKKS>& input2,
+            const Relinkey<Scheme::CKKS>& relin_key,
+            const ExecutionOptions& options = ExecutionOptions())
+        {
+            Ciphertext<Scheme::CKKS> output(context_, options);
+            multiply_relinearize_rescale(input1, input2, output, relin_key,
+                                         options);
+            return output;
+        }
+
+        /**
          * @brief Returns -input1; see negate(input1, output).
          */
         __host__ Ciphertext<Scheme::CKKS>
@@ -2238,6 +2312,27 @@ namespace heongpu
                                     Ciphertext<Scheme::CKKS>& input2,
                                     Ciphertext<Scheme::CKKS>& output,
                                     const cudaStream_t stream);
+
+        // multiply_relinearize and multiply_relinearize_rescale.
+        __host__ void
+        multiply_relinearize_operation(const Ciphertext<Scheme::CKKS>& input1,
+                                       const Ciphertext<Scheme::CKKS>& input2,
+                                       Ciphertext<Scheme::CKKS>& output,
+                                       const Relinkey<Scheme::CKKS>& relin_key,
+                                       bool rescale,
+                                       const ExecutionOptions& options);
+
+        // multiply_ckks and relinearize_external_product_inplace_ckks, then
+        // with rescale rescale_inplace_ckks_leveled, in one pipeline.
+        __host__ void
+        multiply_relinearize_ckks(Ciphertext<Scheme::CKKS>& input1,
+                                  Ciphertext<Scheme::CKKS>& input2,
+                                  Ciphertext<Scheme::CKKS>& output,
+                                  const Relinkey<Scheme::CKKS>& relin_key,
+                                  bool rescale, const cudaStream_t stream);
+
+        // Offset of the tables of rescale_inplace_ckks_leveled at depth.
+        int rescale_table_location(int depth) const;
 
         __host__ void multiply_plain_ckks(Ciphertext<Scheme::CKKS>& input1,
                                           Plaintext<Scheme::CKKS>& input2,

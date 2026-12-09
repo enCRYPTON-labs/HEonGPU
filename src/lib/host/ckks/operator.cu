@@ -1346,7 +1346,7 @@ namespace heongpu
         DeviceVector<Data64> temp_mod_down(
             2 * context_->n * current_rns_mod_count, stream);
         divide_round_lastq_ntt(
-            temp2_relin, nullptr, input1.data(), input1.data(),
+            temp2_relin, nullptr, input1.data(), nullptr, input1.data(),
             temp_mod_down.data(), context_->ntt_table_->data(),
             context_->intt_table_->data(), context_->modulus_->data(),
             context_->n_inverse_->data(), context_->half_p_->data(),
@@ -1356,19 +1356,211 @@ namespace heongpu
             context_->n_power, stream);
     }
 
-    __host__ void HEOperator<Scheme::CKKS>::rescale_inplace_ckks_leveled(
-        Ciphertext<Scheme::CKKS>& input1, const cudaStream_t stream)
+    __host__ void HEOperator<Scheme::CKKS>::multiply_relinearize_operation(
+        const Ciphertext<Scheme::CKKS>& input1,
+        const Ciphertext<Scheme::CKKS>& input2,
+        Ciphertext<Scheme::CKKS>& output,
+        const Relinkey<Scheme::CKKS>& relin_key, bool rescale,
+        const ExecutionOptions& options)
     {
-        int first_decomp_count = context_->Q_size;
-        int current_decomp_count = context_->Q_size - input1.depth_;
+        if (run_automatic(input1, input2, false, options,
+                          [&](const Ciphertext<Scheme::CKKS>& first,
+                              const Ciphertext<Scheme::CKKS>& second)
+                          {
+                              multiply_relinearize_operation(first, second,
+                                                             output, relin_key,
+                                                             rescale, options);
+                          }))
+        {
+            return;
+        }
 
-        int counter = first_decomp_count - 1;
+        input1.validate_context(context_);
+        input2.validate_context(context_);
+        relin_key.validate_context(context_);
+
+        if (input1.relinearization_required_ ||
+            input2.relinearization_required_)
+        {
+            throw std::invalid_argument(
+                "Ciphertexts can not be multiplied because of the "
+                "non-linear part! Please use relinearization operation!");
+        }
+
+        if (input1.rescale_required_ || input2.rescale_required_)
+        {
+            throw std::invalid_argument(
+                "Ciphertexts can not be multiplied because of the noise! "
+                "Please use rescale operation to get rid of additional "
+                "noise!");
+        }
+
+        if (rescale && (context_->Q_size - input1.depth_) <= 1)
+        {
+            throw std::logic_error("Ciphertext modulus can not be rescaled!");
+        }
+
+        input_storage_manager(
+            input1,
+            [&](Ciphertext<Scheme::CKKS>& input1_)
+            {
+                input_storage_manager(
+                    input2,
+                    [&](Ciphertext<Scheme::CKKS>& input2_)
+                    {
+                        output_storage_manager(
+                            output,
+                            [&](Ciphertext<Scheme::CKKS>& output_)
+                            {
+                                const int depth = input1_.depth_;
+                                const bool in_ntt_domain =
+                                    input1_.in_ntt_domain_;
+                                const auto encoding = input1_.encoding_;
+                                multiply_relinearize_ckks(
+                                    input1_, input2_, output_, relin_key,
+                                    rescale, options.stream_);
+
+                                output_.scheme_ = context_->scheme_;
+                                output_.context_id_ = context_->context_id_;
+                                output_.ring_size_ = context_->n;
+                                output_.coeff_modulus_count_ = context_->Q_size;
+                                output_.cipher_size_ = 2;
+                                output_.depth_ = depth + (rescale ? 1 : 0);
+                                output_.in_ntt_domain_ = in_ntt_domain;
+                                output_.encoding_ = encoding;
+                                output_.rescale_required_ = !rescale;
+                                output_.relinearization_required_ = false;
+                                output_.ciphertext_generated_ = true;
+                            },
+                            options);
+                    },
+                    options, (&input2 == &output));
+            },
+            options, (&input1 == &output));
+    }
+
+    __host__ void HEOperator<Scheme::CKKS>::multiply_relinearize_ckks(
+        Ciphertext<Scheme::CKKS>& input1, Ciphertext<Scheme::CKKS>& input2,
+        Ciphertext<Scheme::CKKS>& output,
+        const Relinkey<Scheme::CKKS>& relin_key, bool rescale,
+        const cudaStream_t stream)
+    {
+        if (input1.depth_ != input2.depth_)
+        {
+            throw LevelMismatchError(error_message(
+                "Ciphertexts leveled are not equal (depth ", input1.depth_,
+                " and ", input2.depth_,
+                ")! Use mod_drop to bring both operands to the same depth."));
+        }
+
+        if (input1.encoding_ != input2.encoding_)
+        {
+            throw std::invalid_argument(
+                "Both Ciphertexts should have same encoding type");
+        }
+
+        const int depth = input1.depth_;
+        const int current_decomp_count = context_->Q_size - depth;
+        const int current_rns_mod_count = context_->Q_prime_size - depth;
+
+        if (input1.memory_size() < (2 * context_->n * current_decomp_count) ||
+            input2.memory_size() < (2 * context_->n * current_decomp_count))
+        {
+            throw ParameterError(error_message(
+                "Invalid Ciphertexts size! Expected at least ",
+                (2 * context_->n * current_decomp_count),
+                " coefficients per ciphertext, got ", input1.memory_size(),
+                " and ", input2.memory_size(), "."));
+        }
+
+        int d = context_->d_leveled->operator[](depth);
+        DeviceVector<Data64> temp_relin(
+            (context_->n * d * current_rns_mod_count) +
+                (2 * context_->n * current_rns_mod_count),
+            stream);
+        Data64* digits = temp_relin.data();
+        Data64* accumulator =
+            digits + (context_->n * d * current_rns_mod_count);
+
+        // The c2 of the product stays in the accumulator until MultSum.
+        multiply_c2_intt(input1.data(), input2.data(), accumulator,
+                         context_->intt_table_->data(),
+                         context_->modulus_->data(),
+                         context_->n_inverse_->data(), current_decomp_count,
+                         context_->n_power, stream);
+        decompose_ntt_ckks(accumulator, digits, depth, false, stream);
+
+        std::optional<DeviceVector<Data64>> key_copy;
+        if (relin_key.storage_type_ != storage_type::device)
+        {
+            key_copy.emplace(relin_key.host_location_, stream);
+        }
+        multiply_accumulate_ckks(digits, false,
+                                 key_copy ? key_copy->data() : relin_key.data(),
+                                 accumulator, depth, stream);
+
+        // ModDown adds c0 and c1 of the product.
+        DeviceVector<Data64> temp_mod_down(
+            2 * context_->n * current_rns_mod_count, stream);
+        const int output_count = current_decomp_count - (rescale ? 1 : 0);
+        DeviceVector<Data64> output_memory(2 * context_->n * output_count,
+                                           stream);
+        if (rescale)
+        {
+            const int location = rescale_table_location(depth);
+            divide_round_lastq_rescale_ntt(
+                accumulator, input1.data(), input2.data(), output_memory.data(),
+                temp_mod_down.data(), context_->ntt_table_->data(),
+                context_->intt_table_->data(), context_->modulus_->data(),
+                context_->n_inverse_->data(), context_->half_p_->data(),
+                context_->half_mod_->data(), context_->last_q_modinv_->data(),
+                context_->rescaled_half_->data() + depth,
+                context_->rescaled_half_mod_->data() + location,
+                context_->rescaled_last_q_modinv_->data() + location,
+                context_->Q_size, context_->P_size, context_->Q_prime_size,
+                current_decomp_count, current_rns_mod_count, context_->n_power,
+                stream);
+        }
+        else
+        {
+            divide_round_lastq_ntt(
+                accumulator, nullptr, input1.data(), input2.data(),
+                output_memory.data(), temp_mod_down.data(),
+                context_->ntt_table_->data(), context_->intt_table_->data(),
+                context_->modulus_->data(), context_->n_inverse_->data(),
+                context_->half_p_->data(), context_->half_mod_->data(),
+                context_->last_q_modinv_->data(), context_->Q_size,
+                context_->P_size, context_->Q_prime_size, current_decomp_count,
+                current_rns_mod_count, 2, 0, context_->n_power, stream);
+        }
+
+        double scale = input1.scale_ * input2.scale_;
+        if (rescale)
+        {
+            scale /= static_cast<double>(
+                context_->prime_vector_[current_decomp_count - 1].value);
+        }
+        output.memory_set(std::move(output_memory));
+        output.scale_ = scale;
+    }
+
+    int HEOperator<Scheme::CKKS>::rescale_table_location(int depth) const
+    {
+        int counter = context_->Q_size - 1;
         int location = 0;
-        for (int i = 0; i < input1.depth_; i++)
+        for (int i = 0; i < depth; i++)
         {
             location += counter;
             counter--;
         }
+        return location;
+    }
+
+    __host__ void HEOperator<Scheme::CKKS>::rescale_inplace_ckks_leveled(
+        Ciphertext<Scheme::CKKS>& input1, const cudaStream_t stream)
+    {
+        int current_decomp_count = context_->Q_size - input1.depth_;
+        const int location = rescale_table_location(input1.depth_);
 
         DeviceVector<Data64> output_memory(
             2 * context_->n * (current_decomp_count - 1), stream);
@@ -1376,7 +1568,7 @@ namespace heongpu
             2 * context_->n * current_decomp_count, stream);
 
         divide_round_lastq_ntt(
-            input1.data(), nullptr, nullptr, output_memory.data(),
+            input1.data(), nullptr, nullptr, nullptr, output_memory.data(),
             temp_rescale.data(), context_->ntt_table_->data(),
             context_->intt_table_->data(), context_->modulus_->data(),
             context_->n_inverse_->data(),
@@ -1805,13 +1997,14 @@ namespace heongpu
         DeviceVector<Data64> temp_mod_down(
             2 * context_->n * current_rns_mod_count, stream);
         divide_round_lastq_ntt(
-            key_switched.data(), nullptr, input1.data(), output_memory.data(),
-            temp_mod_down.data(), context_->ntt_table_->data(),
-            context_->intt_table_->data(), context_->modulus_->data(),
-            context_->n_inverse_->data(), context_->half_p_->data(),
-            context_->half_mod_->data(), context_->last_q_modinv_->data(),
-            first_decomp_count, context_->P_size, first_rns_mod_count,
-            current_decomp_count, current_rns_mod_count, 1,
+            key_switched.data(), nullptr, input1.data(), nullptr,
+            output_memory.data(), temp_mod_down.data(),
+            context_->ntt_table_->data(), context_->intt_table_->data(),
+            context_->modulus_->data(), context_->n_inverse_->data(),
+            context_->half_p_->data(), context_->half_mod_->data(),
+            context_->last_q_modinv_->data(), first_decomp_count,
+            context_->P_size, first_rns_mod_count, current_decomp_count,
+            current_rns_mod_count, 1,
             galois_elt_inverse(galois_elt, context_->n), context_->n_power,
             stream);
 
@@ -1909,14 +2102,14 @@ namespace heongpu
         DeviceVector<Data64> temp_mod_down(
             2 * context_->n * current_rns_mod_count, stream);
         divide_round_lastq_ntt(
-            temp4_rotation, nullptr, input1.data(), output_memory.data(),
-            temp_mod_down.data(), context_->ntt_table_->data(),
-            context_->intt_table_->data(), context_->modulus_->data(),
-            context_->n_inverse_->data(), context_->half_p_->data(),
-            context_->half_mod_->data(), context_->last_q_modinv_->data(),
-            first_decomp_count, context_->P_size, first_rns_mod_count,
-            current_decomp_count, current_rns_mod_count, 1, 0,
-            context_->n_power, stream);
+            temp4_rotation, nullptr, input1.data(), nullptr,
+            output_memory.data(), temp_mod_down.data(),
+            context_->ntt_table_->data(), context_->intt_table_->data(),
+            context_->modulus_->data(), context_->n_inverse_->data(),
+            context_->half_p_->data(), context_->half_mod_->data(),
+            context_->last_q_modinv_->data(), first_decomp_count,
+            context_->P_size, first_rns_mod_count, current_decomp_count,
+            current_rns_mod_count, 1, 0, context_->n_power, stream);
 
         output.memory_set(std::move(output_memory));
     }
@@ -1953,13 +2146,14 @@ namespace heongpu
         DeviceVector<Data64> temp_mod_down(
             2 * context_->n * current_rns_mod_count, stream);
         divide_round_lastq_ntt(
-            key_switched.data(), nullptr, input1.data(), output_memory.data(),
-            temp_mod_down.data(), context_->ntt_table_->data(),
-            context_->intt_table_->data(), context_->modulus_->data(),
-            context_->n_inverse_->data(), context_->half_p_->data(),
-            context_->half_mod_->data(), context_->last_q_modinv_->data(),
-            first_decomp_count, context_->P_size, first_rns_mod_count,
-            current_decomp_count, current_rns_mod_count, 1,
+            key_switched.data(), nullptr, input1.data(), nullptr,
+            output_memory.data(), temp_mod_down.data(),
+            context_->ntt_table_->data(), context_->intt_table_->data(),
+            context_->modulus_->data(), context_->n_inverse_->data(),
+            context_->half_p_->data(), context_->half_mod_->data(),
+            context_->last_q_modinv_->data(), first_decomp_count,
+            context_->P_size, first_rns_mod_count, current_decomp_count,
+            current_rns_mod_count, 1,
             galois_elt_inverse(conjugate_key.galois_elt_zero, context_->n),
             context_->n_power, stream);
 
@@ -2588,7 +2782,7 @@ namespace heongpu
             {
                 DeviceVector<Data64> temp_mod_down(2 * pql_count * n, stream);
                 divide_round_lastq_ntt(
-                    gs_accum.data(), nullptr, nullptr, final_ct.data(),
+                    gs_accum.data(), nullptr, nullptr, nullptr, final_ct.data(),
                     temp_mod_down.data(), context_->ntt_table_->data(),
                     context_->intt_table_->data(), context_->modulus_->data(),
                     context_->n_inverse_->data(), context_->half_p_->data(),
