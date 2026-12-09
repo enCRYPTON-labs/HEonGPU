@@ -2262,14 +2262,17 @@ namespace heongpu
         // in P * Q_l, NTT form: the part of a Galois automorphism that does
         // not depend on the Galois element, which automorphisms of one
         // ciphertext can share.
+        // The digits of c1 in the NTT domain, or after the first NTT stage
+        // when not complete (for one rotation).
         struct GaloisDecomposition
         {
-            DeviceVector<Data64> coefficients;
             DeviceVector<Data64> digits;
+            bool complete;
         };
 
-        __host__ GaloisDecomposition decompose_for_galois(
-            Ciphertext<Scheme::CKKS>& input1, const cudaStream_t stream);
+        __host__ GaloisDecomposition
+        decompose_for_galois(Ciphertext<Scheme::CKKS>& input1,
+                             const cudaStream_t stream, bool complete = true);
 
         // Applies the automorphism of galois_elt to input1, given its
         // decomposition.
@@ -2283,8 +2286,20 @@ namespace heongpu
         // The ModUp of key switching: splits input, the depth_-th level
         // polynomial to be key switched in coefficient form, into the digits
         // of the context and extends each digit to the primes of P * Q_l.
-        __host__ void decompose_to_Qtilde(Data64* input, Data64* output,
-                                          int depth, cudaStream_t stream);
+        // Digits of c1 (coefficient form) at depth in the NTT domain, or
+        // after the first NTT stage without last_stage.
+        __host__ void decompose_ntt_ckks(const Data64* c1, Data64* digits,
+                                         int depth, bool last_stage,
+                                         cudaStream_t stream);
+
+        // Products of the digits with the key, summed over the digits (2 x
+        // extended limbs in the NTT domain). digits_complete: digits from
+        // decompose_ntt_ckks with last_stage.
+        __host__ void multiply_accumulate_ckks(const Data64* digits,
+                                               bool digits_complete,
+                                               const Data64* key,
+                                               Data64* output, int depth,
+                                               cudaStream_t stream);
 
         __host__ void rotate_ckks(Ciphertext<Scheme::CKKS>& input1,
                                   Ciphertext<Scheme::CKKS>& output,

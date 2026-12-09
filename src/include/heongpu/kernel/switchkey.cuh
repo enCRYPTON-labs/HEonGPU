@@ -11,109 +11,107 @@
 
 namespace heongpu
 {
-    __global__ void keyswitch_multiply_accumulate_kernel(
-        Data64* input, const Data64* __restrict__ relinkey, Data64* output,
-        Modulus64* modulus, int n_power, int Q_tilda_size, int iteration_count1,
-        int iteration_count2);
-
     __global__ void keyswitch_multiply_accumulate_leveled_kernel(
         Data64* input, const Data64* __restrict__ relinkey, Data64* output,
         Modulus64* modulus, int first_rns_mod_count,
         int current_decomp_mod_count, int current_rns_mod_count,
         int iteration_count1, int iteration_count2, int level, int n_power);
 
-    __global__ void
-    divide_round_lastq_kernel(Data64* input, Data64* ct, Data64* output,
-                              Modulus64* modulus, Data64* half,
-                              Data64* half_mod, Data64* last_q_modinv,
-                              int n_power, int decomp_mod_count);
+    /**
+     * @brief ModUp of c1 (count limbs in coefficient form) to the extended
+     * basis Q_l * P (extended limbs; limb r has prime r, or r + depth for the
+     * P primes) and the NTT of each digit limb. digits gets digit_count x
+     * extended polynomials; without last_stage only the first NTT stage is
+     * done, for keyswitch_multiply_accumulate_ntt. one_prime selects digits
+     * of one prime, lifted to their centered representative; the base
+     * conversion tables are for digits of several primes, whose partial
+     * products are reduced modulo the output prime with reduce_partials
+     * (CKKS) and used as they are otherwise (BFV).
+     */
+    void decompose_ntt(const Data64* c1, Data64* digits,
+                       const Data64* ntt_table, Modulus64* modulus,
+                       const Data64* base_change_matrix, const Data64* Mi_inv,
+                       const Data64* prod, const int* I_j,
+                       const int* I_location, int digit_count, int count,
+                       int extended, int depth, bool one_prime,
+                       bool reduce_partials, bool last_stage, int n_power,
+                       cudaStream_t stream);
 
-    __global__ void divide_round_lastq_switchkey_kernel(
-        Data64* input, Data64* ct, Data64* output, Modulus64* modulus,
-        Data64* half, Data64* half_mod, Data64* last_q_modinv, int n_power,
-        int decomp_mod_count);
+    /**
+     * @brief Ends the NTT of digits from decompose_ntt without last_stage
+     * (with digits_complete: digits already in the NTT domain) and
+     * multiplies them with the key (digit_count x 2 x key_extended limbs),
+     * summed over the digits: output gets 2 x extended limbs in the NTT
+     * domain, as keyswitch_multiply_accumulate_leveled_kernel does, or after
+     * the first INTT stage with inverse_first (for divide_round_lastq_intt).
+     */
+    void keyswitch_multiply_accumulate_ntt(
+        const Data64* digits, const Data64* key, Data64* output,
+        const Data64* ntt_table, const Data64* intt_table, Modulus64* modulus,
+        int digit_count, int count, int extended, int depth, int key_extended,
+        bool digits_complete, bool inverse_first, int n_power,
+        cudaStream_t stream);
 
-    __global__ void divide_round_lastq_leveled_stage_one_kernel(
-        Data64* input, Data64* output, Modulus64* modulus, Data64* half,
-        Data64* half_mod, int n_power, int first_decomp_count,
-        int current_decomp_count);
+    // The scaled BFV plaintext m * floor(q/t) + round(m * (Q mod t) / t)
+    // that encryption adds; message == nullptr adds nothing.
+    struct BFVScaledPlaintext
+    {
+        const Data64* message = nullptr;
+        const Data64* coeffdiv_plain = nullptr;
+        Modulus64 plain_modulus;
+        Data64 Q_mod_t = 0;
+        Data64 upper_threshold = 0;
+    };
 
-    __global__ void divide_round_lastq_leveled_stage_two_kernel(
-        Data64* input_last, Data64* input, Data64* ct, Data64* output,
-        Modulus64* modulus, Data64* last_q_modinv, int n_power,
-        int current_decomp_count);
+    /**
+     * @brief ModDown in coefficient form after the INTT: input holds
+     * 2 x (count + dropped_count) limbs after the first INTT stage, as
+     * keyswitch_multiply_accumulate_ntt leaves them with inverse_first. Ends
+     * the INTT, adds error (coefficient form, layout of input) if given and
+     * divides by the dropped primes as
+     * divide_round_lastq_extended_leveled_kernel does; then adds limb i of ct
+     * (coefficient form) for the first ct_components components and plain to
+     * component 0. With galois_elt != 0 the result is permuted by the
+     * automorphism of galois_elt. output may be ct unless the result is
+     * permuted. temp holds 2 * dropped_count polynomials.
+     */
+    void divide_round_lastq_intt(const Data64* input, const Data64* error,
+                                 const Data64* ct, Data64* output, Data64* temp,
+                                 const Data64* intt_table, Modulus64* modulus,
+                                 const Data64* n_inverse, const Data64* half,
+                                 const Data64* half_mod, const Data64* inverse,
+                                 const BFVScaledPlaintext& plain,
+                                 int dropped_first, int dropped_count,
+                                 int location_step, int count,
+                                 int ct_components, int galois_elt, int n_power,
+                                 cudaStream_t stream);
 
-    __global__ void divide_round_lastq_leveled_stage_two_switchkey_kernel(
-        Data64* input_last, Data64* input, Data64* ct, Data64* output,
-        Modulus64* modulus, Data64* last_q_modinv, int n_power,
-        int current_decomp_count);
-
-    __global__ void move_cipher_leveled_kernel(Data64* input, Data64* output,
-                                               int n_power,
-                                               int current_decomp_count);
-
-    __global__ void divide_round_lastq_rescale_kernel(
-        Data64* input_last, Data64* input, Data64* output, Modulus64* modulus,
-        Data64* last_q_modinv, int n_power, int current_decomp_count);
-
-    __global__ void base_conversion_DtoB_relin_kernel(
-        Data64* ciphertext, Data64* output, Modulus64* modulus,
-        Modulus64* B_base, Data64* base_change_matrix_D_to_B,
-        Data64* Mi_inv_D_to_B, Data64* prod_D_to_B, int* I_j_, int* I_location_,
-        int n_power, int l, int d_tilda, int d, int r_prime);
-
-    __global__ void base_conversion_DtoQtilde_relin_kernel(
-        Data64* ciphertext, Data64* output, Modulus64* modulus,
-        Data64* base_change_matrix_D_to_Qtilda, Data64* Mi_inv_D_to_Qtilda,
-        Data64* prod_D_to_Qtilda, int* I_j_, int* I_location_, int n_power,
-        int l, int Q_tilda, int d);
-
-    __global__ void base_conversion_DtoB_relin_leveled_kernel(
-        Data64* ciphertext, Data64* output, Modulus64* modulus,
-        Modulus64* B_base, Data64* base_change_matrix_D_to_B,
-        Data64* Mi_inv_D_to_B, Data64* prod_D_to_B, int* I_j_, int* I_location_,
-        int n_power, int d_tilda, int d, int r_prime, int* mod_index);
-
-    __global__ void base_conversion_DtoQtilde_relin_leveled_kernel(
-        Data64* ciphertext, Data64* output, Modulus64* modulus,
-        Data64* base_change_matrix_D_to_Qtilda, Data64* Mi_inv_D_to_Qtilda,
-        Data64* prod_D_to_Qtilda, int* I_j_, int* I_location_, int n_power,
-        int d, int current_Qtilda_size, int current_Q_size, int level,
-        int* mod_index);
-
-    // base_conversion_DtoQtilde_relin_leveled_kernel for digits of one prime:
-    // lifts each coefficient to its centered representative and reduces it
-    // by the other moduli (Q primes below current_Q_size, then the P primes,
-    // which start level positions later).
-    __global__ void single_prime_digits_to_Qtilde_kernel(
-        Data64* ciphertext, Data64* output, Modulus64* modulus, int n_power,
-        int current_Qtilda_size, int current_Q_size, int level);
-
-    __global__ void multiply_accumulate_extended_kernel(
-        Data64* input, Data64* relinkey, Data64* output, Modulus64* B_prime,
-        int n_power, int d_tilda, int d, int r_prime);
-
-    __global__ void base_conversion_BtoD_relin_kernel(
-        Data64* input, Data64* output, Modulus64* modulus, Modulus64* B_base,
-        Data64* base_change_matrix_B_to_D, Data64* Mi_inv_B_to_D,
-        Data64* prod_B_to_D, int* I_j_, int* I_location_, int n_power,
-        int l_tilda, int d_tilda, int d, int r_prime);
-
-    __global__ void base_conversion_BtoD_relin_leveled_kernel(
-        Data64* input, Data64* output, Modulus64* modulus, Modulus64* B_base,
-        Data64* base_change_matrix_B_to_D, Data64* Mi_inv_B_to_D,
-        Data64* prod_B_to_D, int* I_j_, int* I_location_, int n_power,
-        int l_tilda, int d_tilda, int d, int r_prime, int* mod_index);
-
-    __global__ void divide_round_lastq_extended_kernel(
-        Data64* input, Data64* ct, Data64* output, Modulus64* modulus,
-        Data64* half, Data64* half_mod, Data64* last_q_modinv, int n_power,
-        int Q_prime_size, int Q_size, int P_size);
-
-    __global__ void divide_round_lastq_extended_switchkey_kernel(
-        Data64* input, Data64* ct, Data64* output, Modulus64* modulus,
-        Data64* half, Data64* half_mod, Data64* last_q_modinv, int n_power,
-        int Q_prime_size, int Q_size, int P_size);
+    /**
+     * @brief ModDown in the NTT domain: divides the two components of a
+     * ciphertext by dropped_count primes with rounding, as
+     * divide_round_lastq_extended_leveled_kernel does in coefficient form.
+     *
+     * input holds 2 x stride limbs in the NTT domain; limbs 0 to count - 1
+     * are kept and the last dropped_count limbs, modulo the primes
+     * dropped_first, ..., are dropped (half, half_mod, inverse and
+     * location_step as for that kernel). error, if given, is added before
+     * the division (coefficient form, layout of input). Limb i of component
+     * c of output gets the result, plus limb i of ct for the first
+     * ct_components components. With galois_elt_inverse != 0 the result is
+     * permuted by the automorphism of the inverse of galois_elt_inverse
+     * modulo 2N. output may be ct unless the result is permuted. temp holds
+     * 2 * (count + dropped_count) polynomials.
+     */
+    void divide_round_lastq_ntt(const Data64* input, const Data64* error,
+                                const Data64* ct, Data64* output, Data64* temp,
+                                const Data64* ntt_table,
+                                const Data64* intt_table, Modulus64* modulus,
+                                const Data64* n_inverse, const Data64* half,
+                                const Data64* half_mod, const Data64* inverse,
+                                int dropped_first, int dropped_count,
+                                int location_step, int count, int stride,
+                                int ct_components, int galois_elt_inverse,
+                                int n_power, cudaStream_t stream);
 
     __global__ void divide_round_lastq_extended_leveled_kernel(
         Data64* input, Data64* output, Modulus64* modulus, Data64* half,
@@ -128,9 +126,6 @@ namespace heongpu
     global_memory_replace_offset_kernel(Data64* input, Data64* output,
                                         int current_decomposition_count,
                                         int n_power);
-
-    __global__ void addition_switchkey(Data64* in1, Data64* in2, Data64* out,
-                                       Modulus64* modulus, int n_power);
 
     __global__ void negacyclic_shift_poly_coeffmod_kernel(Data64* cipher_in,
                                                           Data64* cipher_out,
@@ -162,17 +157,6 @@ namespace heongpu
 
     ////////////////////////////////////////
     // Optimized Hoisting-Rotations
-
-    __global__ void divide_round_lastq_permute_ckks_kernel(
-        Data64* input, Data64* input2, Data64* output, Modulus64* modulus,
-        Data64* half, Data64* half_mod, Data64* last_q_modinv, int galois_elt,
-        int n_power, int Q_prime_size, int Q_size, int first_Q_prime_size,
-        int first_Q_size, int P_size);
-
-    __global__ void divide_round_lastq_permute_bfv_kernel(
-        Data64* input, Data64* ct, Data64* output, Modulus64* modulus,
-        Data64* half, Data64* half_mod, Data64* last_q_modinv, int galois_elt,
-        int n_power, int Q_prime_size, int Q_size, int P_size);
 
     ///////////////////////////////////////////////////////////////////////////////
     ///////////////////////////////////////////////////////////////////////////////

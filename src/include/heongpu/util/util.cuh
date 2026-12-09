@@ -272,6 +272,9 @@ namespace heongpu
 
     Data64 extendedGCD(Data64 a, Data64 b, Data64& x, Data64& y);
     Data64 modInverse(Data64 a, Data64 m);
+
+    // Inverse of the Galois element galois_elt modulo 2n.
+    int galois_elt_inverse(int galois_elt, int n);
     int calculate_bit_size(Data64 number);
 
     bool is_power_of_two(size_t number);

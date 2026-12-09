@@ -1403,17 +1403,20 @@ namespace heongpu
 
         // automorphisms of one ciphertext can share.
 
+        // Without complete, the digits are after the first NTT stage (for one
+        // automorphism).
         struct GaloisDecomposition
 
         {
             DeviceVector<Data64> digits;
+            bool complete;
         };
 
         __host__ GaloisDecomposition
 
         decompose_for_galois(Ciphertext<Scheme::BFV>& input1,
 
-                             const cudaStream_t stream);
+                             const cudaStream_t stream, bool complete = true);
 
         // Applies the automorphism of galois_elt to input1, given its
 
@@ -1428,15 +1431,21 @@ namespace heongpu
 
             int galois_elt, const cudaStream_t stream);
 
-        // The ModUp of key switching: splits input, a polynomial in coefficient
+        // The ModUp of key switching: splits c1, a polynomial in coefficient
+        // form, into the digits of the context, extends each digit to the
+        // primes of P * Q and transforms it (only the first NTT stage without
+        // last_stage).
+        __host__ void decompose_ntt_bfv(const Data64* c1, Data64* digits,
+                                        bool last_stage, cudaStream_t stream);
 
-        // form, into the digits of the context and extends each digit to the
-
-        // primes of P * Q.
-
-        __host__ void decompose_to_Qtilde(Data64* input, Data64* output,
-
-                                          cudaStream_t stream);
+        // Key switching of the digits: their products with the key, ModDown,
+        // ct added to the first ct_components components and, with
+        // galois_elt != 0, the automorphism. output may be ct when not
+        // permuted.
+        __host__ void keyswitch_bfv(const Data64* digits, bool digits_complete,
+                                    const Data64* key, const Data64* ct,
+                                    Data64* output, int ct_components,
+                                    int galois_elt, cudaStream_t stream);
 
         __host__ void rotate_bfv(Ciphertext<Scheme::BFV>& input1,
                                  Ciphertext<Scheme::BFV>& output,

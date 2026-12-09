@@ -498,54 +498,16 @@ namespace heongpu
         }
         else
         {
-            DeviceVector<Data64> temp_plain_mul(context_->n * context_->Q_size,
-                                                stream);
-            Data64* temp1_plain_mul = temp_plain_mul.data();
-
-            threshold_kernel<<<dim3((context_->n >> 8), context_->Q_size, 1),
-                               256, 0, stream>>>(
-                input2.data(), temp1_plain_mul, context_->modulus_->data(),
+            DeviceVector<Data64> temp_plain_mul(
+                3 * context_->n * context_->Q_size, stream);
+            cipherplain_multiplication_ntt(
+                input1.data(), input2.data(), output_memory.data(),
+                temp_plain_mul.data(), context_->ntt_table_->data(),
+                context_->intt_table_->data(), context_->modulus_->data(),
+                context_->n_inverse_->data(),
                 context_->upper_halfincrement_->data(),
-                context_->upper_threshold_, context_->n_power,
-                context_->Q_size);
-            HEONGPU_CUDA_CHECK(cudaGetLastError());
-
-            gpuntt::ntt_rns_configuration<Data64> cfg_ntt = {
-                .n_power = context_->n_power,
-                .ntt_type = gpuntt::FORWARD,
-                .ntt_layout = gpuntt::PerPolynomial,
-                .reduction_poly = gpuntt::ReductionPolynomial::X_N_plus,
-                .stream = stream};
-
-            gpuntt::ntt_rns_configuration<Data64> cfg_intt = {
-                .n_power = context_->n_power,
-                .ntt_type = gpuntt::INVERSE,
-                .ntt_layout = gpuntt::PerPolynomial,
-                .reduction_poly = gpuntt::ReductionPolynomial::X_N_plus,
-                .mod_inverse = context_->n_inverse_->data(),
-                .stream = stream};
-
-            gpuntt::GPU_NTT_Inplace(temp1_plain_mul,
-                                    context_->ntt_table_->data(),
-                                    context_->modulus_->data(), cfg_ntt,
-                                    context_->Q_size, context_->Q_size);
-
-            gpuntt::GPU_NTT(input1.data(), output_memory.data(),
-                            context_->ntt_table_->data(),
-                            context_->modulus_->data(), cfg_ntt,
-                            2 * context_->Q_size, context_->Q_size);
-
-            cipherplain_kernel<<<dim3((context_->n >> 8), context_->Q_size, 2),
-                                 256, 0, stream>>>(
-                output_memory.data(), temp1_plain_mul, output_memory.data(),
-                context_->modulus_->data(), context_->n_power,
-                context_->Q_size);
-            HEONGPU_CUDA_CHECK(cudaGetLastError());
-
-            gpuntt::GPU_INTT_Inplace(output_memory.data(),
-                                     context_->intt_table_->data(),
-                                     context_->modulus_->data(), cfg_intt,
-                                     2 * context_->Q_size, context_->Q_size);
+                context_->upper_threshold_, context_->Q_size, context_->n_power,
+                stream);
         }
 
         output.memory_set(std::move(output_memory));
@@ -555,118 +517,63 @@ namespace heongpu
         Ciphertext<Scheme::BFV>& input1, const Relinkey<Scheme::BFV>& relin_key,
         const cudaStream_t stream)
     {
-        const int d = context_->d;
+        DeviceVector<Data64> digits(
+            context_->n * context_->d * context_->Q_prime_size, stream);
+        decompose_ntt_bfv(input1.data() +
+                              (context_->Q_size << (context_->n_power + 1)),
+                          digits.data(), false, stream);
 
-        DeviceVector<Data64> temp_relin(
-            (context_->n * context_->Q_size * context_->Q_prime_size) +
-                (2 * context_->n * context_->Q_prime_size),
-            stream);
-        Data64* temp1_relin = temp_relin.data();
-        Data64* temp2_relin = temp1_relin + (context_->n * context_->Q_size *
-                                             context_->Q_prime_size);
-
-        decompose_to_Qtilde(input1.data() +
-                                (context_->Q_size << (context_->n_power + 1)),
-                            temp1_relin, stream);
-
-        gpuntt::ntt_rns_configuration<Data64> cfg_ntt = {
-            .n_power = context_->n_power,
-            .ntt_type = gpuntt::FORWARD,
-            .ntt_layout = gpuntt::PerPolynomial,
-            .reduction_poly = gpuntt::ReductionPolynomial::X_N_plus,
-            .stream = stream};
-
-        gpuntt::GPU_NTT_Inplace(temp1_relin, context_->ntt_table_->data(),
-                                context_->modulus_->data(), cfg_ntt,
-                                d * context_->Q_prime_size,
-                                context_->Q_prime_size);
-
-        // TODO: make it efficient
-        int iteration_count_1 = d / 4;
-        int iteration_count_2 = d % 4;
-        if (relin_key.storage_type_ == storage_type::device)
+        std::optional<DeviceVector<Data64>> key_copy;
+        if (relin_key.storage_type_ != storage_type::device)
         {
-            keyswitch_multiply_accumulate_kernel<<<
-                dim3((context_->n >> 8), context_->Q_prime_size, 1), 256, 0,
-                stream>>>(temp1_relin, relin_key.data(), temp2_relin,
-                          context_->modulus_->data(), context_->n_power,
-                          context_->Q_prime_size, iteration_count_1,
-                          iteration_count_2);
-            HEONGPU_CUDA_CHECK(cudaGetLastError());
+            key_copy.emplace(relin_key.host_location_, stream);
         }
-        else
-        {
-            DeviceVector<Data64> key_location(relin_key.host_location_, stream);
-            keyswitch_multiply_accumulate_kernel<<<
-                dim3((context_->n >> 8), context_->Q_prime_size, 1), 256, 0,
-                stream>>>(temp1_relin, key_location.data(), temp2_relin,
-                          context_->modulus_->data(), context_->n_power,
-                          context_->Q_prime_size, iteration_count_1,
-                          iteration_count_2);
-            HEONGPU_CUDA_CHECK(cudaGetLastError());
-        }
-
-        gpuntt::ntt_rns_configuration<Data64> cfg_intt = {
-            .n_power = context_->n_power,
-            .ntt_type = gpuntt::INVERSE,
-            .ntt_layout = gpuntt::PerPolynomial,
-            .reduction_poly = gpuntt::ReductionPolynomial::X_N_plus,
-            .mod_inverse = context_->n_inverse_->data(),
-            .stream = stream};
-
-        gpuntt::GPU_INTT_Inplace(temp2_relin, context_->intt_table_->data(),
-                                 context_->modulus_->data(), cfg_intt,
-                                 2 * context_->Q_prime_size,
-                                 context_->Q_prime_size);
-
-        if (context_->P_size == 1)
-        {
-            divide_round_lastq_kernel<<<dim3((context_->n >> 8),
-                                             context_->Q_size, 2),
-                                        256, 0, stream>>>(
-                temp2_relin, input1.data(), input1.data(),
-                context_->modulus_->data(), context_->half_p_->data(),
-                context_->half_mod_->data(), context_->last_q_modinv_->data(),
-                context_->n_power, context_->Q_size);
-        }
-        else
-        {
-            divide_round_lastq_extended_kernel<<<dim3((context_->n >> 8),
-                                                      context_->Q_size, 2),
-                                                 256, 0, stream>>>(
-                temp2_relin, input1.data(), input1.data(),
-                context_->modulus_->data(), context_->half_p_->data(),
-                context_->half_mod_->data(), context_->last_q_modinv_->data(),
-                context_->n_power, context_->Q_prime_size, context_->Q_size,
-                context_->P_size);
-        }
-        HEONGPU_CUDA_CHECK(cudaGetLastError());
+        keyswitch_bfv(digits.data(), false,
+                      key_copy ? key_copy->data() : relin_key.data(),
+                      input1.data(), input1.data(), 2, 0, stream);
     }
 
-    __host__ void
-    HEOperator<Scheme::BFV>::decompose_to_Qtilde(Data64* input, Data64* output,
-                                                 cudaStream_t stream)
+    __host__ void HEOperator<Scheme::BFV>::decompose_ntt_bfv(
+        const Data64* c1, Data64* digits, bool last_stage, cudaStream_t stream)
     {
-        if (context_->P_size == 1)
-        {
-            // Every digit is one prime.
-            single_prime_digits_to_Qtilde_kernel<<<
-                dim3((context_->n >> 8), context_->d, 1), 256, 0, stream>>>(
-                input, output, context_->modulus_->data(), context_->n_power,
-                context_->Q_prime_size, context_->Q_size, 0);
-            HEONGPU_CUDA_CHECK(cudaGetLastError());
-            return;
-        }
+        decompose_ntt(c1, digits, context_->ntt_table_->data(),
+                      context_->modulus_->data(),
+                      context_->base_change_matrix_D_to_Q_tilda_->data(),
+                      context_->Mi_inv_D_to_Q_tilda_->data(),
+                      context_->prod_D_to_Q_tilda_->data(),
+                      context_->I_j_->data(), context_->I_location_->data(),
+                      context_->d, context_->Q_size, context_->Q_prime_size, 0,
+                      context_->P_size == 1, false, last_stage,
+                      context_->n_power, stream);
+    }
 
-        base_conversion_DtoQtilde_relin_kernel<<<
-            dim3((context_->n >> 8), context_->d, 1), 256, 0, stream>>>(
-            input, output, context_->modulus_->data(),
-            context_->base_change_matrix_D_to_Q_tilda_->data(),
-            context_->Mi_inv_D_to_Q_tilda_->data(),
-            context_->prod_D_to_Q_tilda_->data(), context_->I_j_->data(),
-            context_->I_location_->data(), context_->n_power, context_->Q_size,
-            context_->Q_prime_size, context_->d);
-        HEONGPU_CUDA_CHECK(cudaGetLastError());
+    __host__ void HEOperator<Scheme::BFV>::keyswitch_bfv(
+        const Data64* digits, bool digits_complete, const Data64* key,
+        const Data64* ct, Data64* output, int ct_components, int galois_elt,
+        cudaStream_t stream)
+    {
+        DeviceVector<Data64> key_switched(
+            (2 * context_->n * context_->Q_prime_size) +
+                (2 * context_->n * context_->P_size),
+            stream);
+        Data64* dropped =
+            key_switched.data() + (2 * context_->n * context_->Q_prime_size);
+
+        keyswitch_multiply_accumulate_ntt(
+            digits, key, key_switched.data(), context_->ntt_table_->data(),
+            context_->intt_table_->data(), context_->modulus_->data(),
+            context_->d, context_->Q_size, context_->Q_prime_size, 0,
+            context_->Q_prime_size, digits_complete, true, context_->n_power,
+            stream);
+
+        divide_round_lastq_intt(
+            key_switched.data(), nullptr, ct, output, dropped,
+            context_->intt_table_->data(), context_->modulus_->data(),
+            context_->n_inverse_->data(), context_->half_p_->data(),
+            context_->half_mod_->data(), context_->last_q_modinv_->data(),
+            BFVScaledPlaintext{}, context_->Q_size, context_->P_size,
+            context_->Q_prime_size, context_->Q_size, ct_components, galois_elt,
+            context_->n_power, stream);
     }
 
     __host__ void HEOperator<Scheme::BFV>::rotate_bfv(
@@ -806,28 +713,17 @@ namespace heongpu
 
     __host__ HEOperator<Scheme::BFV>::GaloisDecomposition
     HEOperator<Scheme::BFV>::decompose_for_galois(
-        Ciphertext<Scheme::BFV>& input1, const cudaStream_t stream)
+        Ciphertext<Scheme::BFV>& input1, const cudaStream_t stream,
+        bool complete)
     {
-        const int d = context_->d;
+        GaloisDecomposition decomposition{
+            DeviceVector<Data64>(
+                context_->n * context_->Q_prime_size * context_->d, stream),
+            complete};
 
-        GaloisDecomposition decomposition{DeviceVector<Data64>(
-            context_->n * context_->Q_prime_size * d, stream)};
-
-        decompose_to_Qtilde(input1.data() +
-                                (context_->Q_size << context_->n_power),
-                            decomposition.digits.data(), stream);
-
-        gpuntt::ntt_rns_configuration<Data64> cfg_ntt = {
-            .n_power = context_->n_power,
-            .ntt_type = gpuntt::FORWARD,
-            .ntt_layout = gpuntt::PerPolynomial,
-            .reduction_poly = gpuntt::ReductionPolynomial::X_N_plus,
-            .stream = stream};
-
-        gpuntt::GPU_NTT_Inplace(
-            decomposition.digits.data(), context_->ntt_table_->data(),
-            context_->modulus_->data(), cfg_ntt, d * context_->Q_prime_size,
-            context_->Q_prime_size);
+        decompose_ntt_bfv(input1.data() +
+                              (context_->Q_size << context_->n_power),
+                          decomposition.digits.data(), complete, stream);
 
         return decomposition;
     }
@@ -838,66 +734,37 @@ namespace heongpu
         const Galoiskey<Scheme::BFV>& galois_key, int galois_elt,
         const cudaStream_t stream)
     {
-        const int d = context_->d;
-
         DeviceVector<Data64> output_memory((2 * context_->n * context_->Q_size),
                                            stream);
-        DeviceVector<Data64> key_switched(
-            2 * context_->n * context_->Q_prime_size, stream);
 
-        // MultSum
-        // TODO: make it efficient
-        int iteration_count_1 = d / 4;
-        int iteration_count_2 = d % 4;
-        if (galois_key.storage_type_ == storage_type::device)
+        std::optional<DeviceVector<Data64>> key_copy;
+        if (galois_key.storage_type_ != storage_type::device)
         {
-            keyswitch_multiply_accumulate_kernel<<<
-                dim3((context_->n >> 8), context_->Q_prime_size, 1), 256, 0,
-                stream>>>(decomposition.digits.data(),
-                          galois_key.device_location_.at(galois_elt).data(),
-                          key_switched.data(), context_->modulus_->data(),
-                          context_->n_power, context_->Q_prime_size,
-                          iteration_count_1, iteration_count_2);
-            HEONGPU_CUDA_CHECK(cudaGetLastError());
+            key_copy.emplace(galois_key.host_location_.at(galois_elt), stream);
         }
-        else
-        {
-            DeviceVector<Data64> key_location(
-                galois_key.host_location_.at(galois_elt), stream);
-            keyswitch_multiply_accumulate_kernel<<<
-                dim3((context_->n >> 8), context_->Q_prime_size, 1), 256, 0,
-                stream>>>(decomposition.digits.data(), key_location.data(),
-                          key_switched.data(), context_->modulus_->data(),
-                          context_->n_power, context_->Q_prime_size,
-                          iteration_count_1, iteration_count_2);
-            HEONGPU_CUDA_CHECK(cudaGetLastError());
-        }
-
-        gpuntt::ntt_rns_configuration<Data64> cfg_intt = {
-            .n_power = context_->n_power,
-            .ntt_type = gpuntt::INVERSE,
-            .ntt_layout = gpuntt::PerPolynomial,
-            .reduction_poly = gpuntt::ReductionPolynomial::X_N_plus,
-            .mod_inverse = context_->n_inverse_->data(),
-            .stream = stream};
-
-        gpuntt::GPU_INTT_Inplace(
-            key_switched.data(), context_->intt_table_->data(),
-            context_->modulus_->data(), cfg_intt, 2 * context_->Q_prime_size,
-            context_->Q_prime_size);
 
         // ModDown + Permute; c0 is read from input1, which output replaces
         // only afterwards.
-        divide_round_lastq_permute_bfv_kernel<<<
-            dim3((context_->n >> 8), context_->Q_size, 2), 256, 0, stream>>>(
-            key_switched.data(), input1.data(), output_memory.data(),
-            context_->modulus_->data(), context_->half_p_->data(),
-            context_->half_mod_->data(), context_->last_q_modinv_->data(),
-            galois_elt, context_->n_power, context_->Q_prime_size,
-            context_->Q_size, context_->P_size);
-        HEONGPU_CUDA_CHECK(cudaGetLastError());
+        keyswitch_bfv(
+            decomposition.digits.data(), decomposition.complete,
+            key_copy ? key_copy->data()
+                     : galois_key.device_location_.at(galois_elt).data(),
+            input1.data(), output_memory.data(), 1, galois_elt, stream);
+
+        // Read before output is replaced, as output can be input1.
+        bool in_ntt_domain = input1.in_ntt_domain_;
+        bool relinearization_required = input1.relinearization_required_;
 
         output.memory_set(std::move(output_memory));
+
+        output.scheme_ = context_->scheme_;
+        output.context_id_ = context_->context_id_;
+        output.ring_size_ = context_->n;
+        output.coeff_modulus_count_ = context_->Q_size;
+        output.cipher_size_ = 2;
+        output.in_ntt_domain_ = in_ntt_domain;
+        output.relinearization_required_ = relinearization_required;
+        output.ciphertext_generated_ = true;
     }
 
     __host__ void HEOperator<Scheme::BFV>::apply_galois_bfv(
@@ -906,7 +773,7 @@ namespace heongpu
         const cudaStream_t stream)
     {
         GaloisDecomposition decomposition =
-            decompose_for_galois(input1, stream);
+            decompose_for_galois(input1, stream, false);
         apply_galois_decomposed(input1, decomposition, output, galois_key,
                                 galois_elt, stream);
     }
@@ -915,96 +782,23 @@ namespace heongpu
         Ciphertext<Scheme::BFV>& input1, Ciphertext<Scheme::BFV>& output,
         const Galoiskey<Scheme::BFV>& galois_key, const cudaStream_t stream)
     {
-        const int d = context_->d;
-
-        int galoiselt = galois_key.galois_elt_zero;
-
         DeviceVector<Data64> output_memory((2 * context_->n * context_->Q_size),
                                            stream);
+        DeviceVector<Data64> digits(
+            context_->n * context_->d * context_->Q_prime_size, stream);
+        decompose_ntt_bfv(input1.data() +
+                              (context_->Q_size << context_->n_power),
+                          digits.data(), false, stream);
 
-        DeviceVector<Data64> temp_rotation(
-            (2 * context_->n * context_->Q_size) +
-                (context_->n * context_->Q_size) +
-                (2 * context_->n * context_->Q_prime_size * d) +
-                (2 * context_->n * context_->Q_prime_size),
-            stream);
-
-        Data64* temp0_rotation = temp_rotation.data();
-        Data64* temp1_rotation =
-            temp0_rotation + (2 * context_->n * context_->Q_size);
-        Data64* temp2_rotation =
-            temp1_rotation + (context_->n * context_->Q_size);
-        Data64* temp3_rotation =
-            temp2_rotation + (2 * context_->n * context_->Q_prime_size * d);
-
-        // c0 is read from input1, which is replaced only at the end.
-        temp0_rotation = input1.data();
-
-        decompose_to_Qtilde(input1.data() +
-                                (context_->Q_size << context_->n_power),
-                            temp2_rotation, stream);
-
-        gpuntt::ntt_rns_configuration<Data64> cfg_ntt = {
-            .n_power = context_->n_power,
-            .ntt_type = gpuntt::FORWARD,
-            .ntt_layout = gpuntt::PerPolynomial,
-            .reduction_poly = gpuntt::ReductionPolynomial::X_N_plus,
-            .stream = stream};
-
-        gpuntt::GPU_NTT_Inplace(temp2_rotation, context_->ntt_table_->data(),
-                                context_->modulus_->data(), cfg_ntt,
-                                d * context_->Q_prime_size,
-                                context_->Q_prime_size);
-
-        // MultSum
-        // TODO: make it efficient
-        int iteration_count_1 = d / 4;
-        int iteration_count_2 = d % 4;
-        if (galois_key.storage_type_ == storage_type::device)
+        std::optional<DeviceVector<Data64>> key_copy;
+        if (galois_key.storage_type_ != storage_type::device)
         {
-            keyswitch_multiply_accumulate_kernel<<<
-                dim3((context_->n >> 8), context_->Q_prime_size, 1), 256, 0,
-                stream>>>(temp2_rotation, galois_key.c_data(), temp3_rotation,
-                          context_->modulus_->data(), context_->n_power,
-                          context_->Q_prime_size, iteration_count_1,
-                          iteration_count_2);
-            HEONGPU_CUDA_CHECK(cudaGetLastError());
+            key_copy.emplace(galois_key.zero_host_location_, stream);
         }
-        else
-        {
-            DeviceVector<Data64> key_location(galois_key.zero_host_location_,
-                                              stream);
-            keyswitch_multiply_accumulate_kernel<<<
-                dim3((context_->n >> 8), context_->Q_prime_size, 1), 256, 0,
-                stream>>>(temp2_rotation, key_location.data(), temp3_rotation,
-                          context_->modulus_->data(), context_->n_power,
-                          context_->Q_prime_size, iteration_count_1,
-                          iteration_count_2);
-            HEONGPU_CUDA_CHECK(cudaGetLastError());
-        }
-
-        gpuntt::ntt_rns_configuration<Data64> cfg_intt = {
-            .n_power = context_->n_power,
-            .ntt_type = gpuntt::INVERSE,
-            .ntt_layout = gpuntt::PerPolynomial,
-            .reduction_poly = gpuntt::ReductionPolynomial::X_N_plus,
-            .mod_inverse = context_->n_inverse_->data(),
-            .stream = stream};
-
-        gpuntt::GPU_INTT_Inplace(temp3_rotation, context_->intt_table_->data(),
-                                 context_->modulus_->data(), cfg_intt,
-                                 2 * context_->Q_prime_size,
-                                 context_->Q_prime_size);
-
-        // ModDown + Permute
-        divide_round_lastq_permute_bfv_kernel<<<
-            dim3((context_->n >> 8), context_->Q_size, 2), 256, 0, stream>>>(
-            temp3_rotation, temp0_rotation, output_memory.data(),
-            context_->modulus_->data(), context_->half_p_->data(),
-            context_->half_mod_->data(), context_->last_q_modinv_->data(),
-            galoiselt, context_->n_power, context_->Q_prime_size,
-            context_->Q_size, context_->P_size);
-        HEONGPU_CUDA_CHECK(cudaGetLastError());
+        keyswitch_bfv(digits.data(), false,
+                      key_copy ? key_copy->data() : galois_key.c_data(),
+                      input1.data(), output_memory.data(), 1,
+                      galois_key.galois_elt_zero, stream);
 
         output.memory_set(std::move(output_memory));
     }
@@ -1013,106 +807,22 @@ namespace heongpu
         Ciphertext<Scheme::BFV>& input1, Ciphertext<Scheme::BFV>& output,
         const Switchkey<Scheme::BFV>& switch_key, const cudaStream_t stream)
     {
-        const int d = context_->d;
-
         DeviceVector<Data64> output_memory((2 * context_->n * context_->Q_size),
                                            stream);
+        DeviceVector<Data64> digits(
+            context_->n * context_->d * context_->Q_prime_size, stream);
+        decompose_ntt_bfv(input1.data() +
+                              (context_->Q_size << context_->n_power),
+                          digits.data(), false, stream);
 
-        DeviceVector<Data64> temp_rotation(
-            (2 * context_->n * context_->Q_size) +
-                (context_->n * context_->Q_size) +
-                (2 * context_->n * context_->Q_prime_size * d) +
-                (2 * context_->n * context_->Q_prime_size),
-            stream);
-
-        Data64* temp0_rotation = temp_rotation.data();
-        Data64* temp1_rotation =
-            temp0_rotation + (2 * context_->n * context_->Q_size);
-        Data64* temp2_rotation =
-            temp1_rotation + (context_->n * context_->Q_size);
-        Data64* temp3_rotation =
-            temp2_rotation + (2 * context_->n * context_->Q_prime_size * d);
-
-        // c0 and c1 are read from input1, which is replaced only at the end.
-        temp0_rotation = input1.data();
-        temp1_rotation =
-            input1.data() + (context_->Q_size << context_->n_power);
-
-        decompose_to_Qtilde(temp1_rotation, temp2_rotation, stream);
-
-        gpuntt::ntt_rns_configuration<Data64> cfg_ntt = {
-            .n_power = context_->n_power,
-            .ntt_type = gpuntt::FORWARD,
-            .ntt_layout = gpuntt::PerPolynomial,
-            .reduction_poly = gpuntt::ReductionPolynomial::X_N_plus,
-            .stream = stream};
-
-        gpuntt::GPU_NTT_Inplace(temp2_rotation, context_->ntt_table_->data(),
-                                context_->modulus_->data(), cfg_ntt,
-                                d * context_->Q_prime_size,
-                                context_->Q_prime_size);
-
-        // TODO: make it efficient
-        int iteration_count_1 = d / 4;
-        int iteration_count_2 = d % 4;
-        if (switch_key.storage_type_ == storage_type::device)
+        std::optional<DeviceVector<Data64>> key_copy;
+        if (switch_key.storage_type_ != storage_type::device)
         {
-            keyswitch_multiply_accumulate_kernel<<<
-                dim3((context_->n >> 8), context_->Q_prime_size, 1), 256, 0,
-                stream>>>(temp2_rotation, switch_key.data(), temp3_rotation,
-                          context_->modulus_->data(), context_->n_power,
-                          context_->Q_prime_size, iteration_count_1,
-                          iteration_count_2);
-            HEONGPU_CUDA_CHECK(cudaGetLastError());
+            key_copy.emplace(switch_key.host_location_, stream);
         }
-        else
-        {
-            DeviceVector<Data64> key_location(switch_key.host_location_,
-                                              stream);
-            keyswitch_multiply_accumulate_kernel<<<
-                dim3((context_->n >> 8), context_->Q_prime_size, 1), 256, 0,
-                stream>>>(temp2_rotation, key_location.data(), temp3_rotation,
-                          context_->modulus_->data(), context_->n_power,
-                          context_->Q_prime_size, iteration_count_1,
-                          iteration_count_2);
-            HEONGPU_CUDA_CHECK(cudaGetLastError());
-        }
-
-        gpuntt::ntt_rns_configuration<Data64> cfg_intt = {
-            .n_power = context_->n_power,
-            .ntt_type = gpuntt::INVERSE,
-            .ntt_layout = gpuntt::PerPolynomial,
-            .reduction_poly = gpuntt::ReductionPolynomial::X_N_plus,
-            .mod_inverse = context_->n_inverse_->data(),
-            .stream = stream};
-
-        gpuntt::GPU_INTT_Inplace(temp3_rotation, context_->intt_table_->data(),
-                                 context_->modulus_->data(), cfg_intt,
-                                 2 * context_->Q_prime_size,
-                                 context_->Q_prime_size);
-
-        if (context_->P_size == 1)
-        {
-            divide_round_lastq_switchkey_kernel<<<dim3((context_->n >> 8),
-                                                       context_->Q_size, 2),
-                                                  256, 0, stream>>>(
-                temp3_rotation, temp0_rotation, output_memory.data(),
-                context_->modulus_->data(), context_->half_p_->data(),
-                context_->half_mod_->data(), context_->last_q_modinv_->data(),
-                context_->n_power, context_->Q_size);
-        }
-        else
-        {
-            divide_round_lastq_extended_switchkey_kernel<<<
-                dim3((context_->n >> 8), context_->Q_size, 2), 256, 0,
-                stream>>>(temp3_rotation, temp0_rotation, output_memory.data(),
-                          context_->modulus_->data(), context_->half_p_->data(),
-                          context_->half_mod_->data(),
-                          context_->last_q_modinv_->data(), context_->n_power,
-                          context_->Q_prime_size, context_->Q_size,
-                          context_->P_size);
-        }
-        HEONGPU_CUDA_CHECK(cudaGetLastError());
+        keyswitch_bfv(digits.data(), false,
+                      key_copy ? key_copy->data() : switch_key.data(),
+                      input1.data(), output_memory.data(), 1, 0, stream);
 
         output.memory_set(std::move(output_memory));
     }
@@ -1124,18 +834,10 @@ namespace heongpu
         DeviceVector<Data64> output_memory((2 * context_->n * context_->Q_size),
                                            stream);
 
-        DeviceVector<Data64> temp(2 * context_->n * context_->Q_size, stream);
-
         negacyclic_shift_poly_coeffmod_kernel<<<
             dim3((context_->n >> 8), context_->Q_size, 2), 256, 0, stream>>>(
-            input1.data(), temp.data(), context_->modulus_->data(), index,
-            context_->n_power);
-        HEONGPU_CUDA_CHECK(cudaGetLastError());
-
-        // TODO: do with efficient way!
-        global_memory_replace_kernel<<<
-            dim3((context_->n >> 8), context_->Q_size, 2), 256, 0, stream>>>(
-            temp.data(), output_memory.data(), context_->n_power);
+            input1.data(), output_memory.data(), context_->modulus_->data(),
+            index, context_->n_power);
         HEONGPU_CUDA_CHECK(cudaGetLastError());
 
         output.memory_set(std::move(output_memory));

@@ -207,6 +207,24 @@ namespace heongpu
         }
     }
 
+    int galois_elt_inverse(int galois_elt, int n)
+    {
+        // The odd residues modulo 2n form a group of order n, so the inverse
+        // is galois_elt^(n - 1).
+        const std::uint64_t modulus = 2 * std::uint64_t(n);
+        std::uint64_t base = std::uint64_t(galois_elt) % modulus;
+        std::uint64_t result = 1;
+        for (int exponent = n - 1; exponent > 0; exponent >>= 1)
+        {
+            if (exponent & 1)
+            {
+                result = (result * base) % modulus;
+            }
+            base = (base * base) % modulus;
+        }
+        return int(result);
+    }
+
     int calculate_bit_size(Data64 input)
     {
         return (int) log2(input) + 1;

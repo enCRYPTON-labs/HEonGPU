@@ -41,6 +41,19 @@ namespace heongpu
                                      Data64 plain_upper_half_threshold,
                                      int n_power, int decomp_size);
 
+    /**
+     * @brief Product of a ciphertext and a plaintext, both in coefficient
+     * form, through the NTT domain: the plaintext (modulo t) is lifted to the
+     * Q moduli as threshold_kernel does. temp holds 3 * decomp_size
+     * polynomials.
+     */
+    void cipherplain_multiplication_ntt(
+        const Data64* cipher, const Data64* plain, Data64* output, Data64* temp,
+        const Data64* ntt_table, const Data64* intt_table, Modulus64* modulus,
+        const Data64* n_inverse, const Data64* plain_upper_half_increment,
+        Data64 plain_upper_half_threshold, int decomp_size, int n_power,
+        cudaStream_t stream);
+
     __global__ void cipherplain_kernel(Data64* cipher, Data64* plain_in,
                                        Data64* output, Modulus64* modulus,
                                        int n_power, int decomp_size);
