@@ -34,15 +34,17 @@ namespace heongpu
         Data64* plaintext, double* message, Modulus64* modulus,
         int coeff_modulus_count, double two_pow_64, double scale, int n_power);
 
+    /**
+     * @brief CKKS encoding of message (N/2 slots after the special IFFT) to
+     * count limbs in the NTT domain.
+     */
+    void encode_ckks_ntt(const Complex64* message, Data64* output,
+                         const Data64* ntt_table, Modulus64* modulus, int count,
+                         int n_power, cudaStream_t stream);
+
     __global__ void double_to_complex_kernel(double* input, Complex64* output);
 
     __global__ void complex_to_double_kernel(Complex64* input, double* output);
-
-    __global__ void
-    encode_kernel_ckks_conversion(Data64* plaintext, Complex64* complex_message,
-                                  Modulus64* modulus, int coeff_modulus_count,
-                                  double two_pow_64, int* reverse_order,
-                                  int n_power);
 
     __global__ void encode_kernel_compose(
         Complex64* complex_message, Data64* plaintext, Modulus64* modulus,

@@ -13,6 +13,20 @@
 
 namespace heongpu
 {
+    /**
+     * @brief BFV decryption of (ct0, ct1) (count limbs each, coefficient or
+     * NTT form) with the secret key (NTT form) to plain (n values). temp
+     * holds 4 x count polynomials.
+     */
+    void decryption_intt(const Data64* ct0, const Data64* ct1,
+                         const Data64* secret_key, Data64* plain, Data64* temp,
+                         const Data64* ntt_table, const Data64* intt_table,
+                         Modulus64* modulus, const Data64* n_inverse,
+                         Modulus64 plain_mod, Modulus64 gamma,
+                         const Data64* Qi_t, const Data64* Qi_gamma,
+                         const Data64* Qi_inverse, Data64 mulq_inv_t,
+                         Data64 mulq_inv_gamma, Data64 inv_gamma, int count,
+                         bool in_ntt_domain, int n_power, cudaStream_t stream);
 
     __global__ void sk_multiplication(Data64* ct1, Data64* sk, Data64* output,
                                       Modulus64* modulus, int n_power,

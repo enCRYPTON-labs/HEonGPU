@@ -1079,12 +1079,10 @@ namespace heongpu
         DeviceVector<Data64> random_message_rns_gpu(
             context_->n * context_->Q_size, stream);
 
-        encode_kernel_ckks_conversion<<<dim3(((slot_count_) >> 8), 1, 1), 256,
-                                        0, stream>>>(
-            random_message_rns_gpu.data(), temp_complex.data(),
-            context_->modulus_->data(), context_->Q_size, two_pow_64,
-            reverse_order->data(), context_->n_power);
-        HEONGPU_CUDA_CHECK(cudaGetLastError());
+        encode_ckks_ntt(temp_complex.data(), random_message_rns_gpu.data(),
+                        context_->ntt_table_->data(),
+                        context_->modulus_->data(), context_->Q_size,
+                        context_->n_power, stream);
 
         gpuntt::ntt_rns_configuration<Data64> cfg_ntt = {
             .n_power = context_->n_power,
@@ -1092,11 +1090,6 @@ namespace heongpu
             .ntt_layout = gpuntt::PerPolynomial,
             .reduction_poly = gpuntt::ReductionPolynomial::X_N_plus,
             .stream = stream};
-
-        gpuntt::GPU_NTT_Inplace(random_message_rns_gpu.data(),
-                                context_->ntt_table_->data(),
-                                context_->modulus_->data(), cfg_ntt,
-                                context_->Q_size, context_->Q_size);
 
         // ------------------ Random Decryption Stage ------------------
         int current_decomp_count = context_->Q_size - common.depth_;
@@ -1273,7 +1266,8 @@ namespace heongpu
         }
 
         DeviceVector<Complex64> temp_complex(context_->n, stream);
-        encode_kernel_compose<<<dim3((slot_count_ >> 8), 1, 1), 256, 0,
+        encode_kernel_compose<<<dim3((slot_count_ >> 5), 1, 1), 64,
+                                64 * current_decomp_count * sizeof(Data64),
                                 stream>>>(
             temp_complex.data(), rand_message_memory.data(),
             context_->modulus_->data(), context_->Mi_inv_->data() + location1,
@@ -1321,23 +1315,9 @@ namespace heongpu
         gpufft::GPU_Special_FFT(temp_complex.data(),
                                 special_ifft_roots_table_->data(), cfg_ifft, 1);
 
-        encode_kernel_ckks_conversion<<<dim3(((slot_count_) >> 8), 1, 1), 256,
-                                        0, stream>>>(
-            o_c0, temp_complex.data(), context_->modulus_->data(),
-            context_->Q_size, two_pow_64, reverse_order->data(),
-            context_->n_power);
-        HEONGPU_CUDA_CHECK(cudaGetLastError());
-
-        gpuntt::ntt_rns_configuration<Data64> cfg_ntt = {
-            .n_power = context_->n_power,
-            .ntt_type = gpuntt::FORWARD,
-            .ntt_layout = gpuntt::PerPolynomial,
-            .reduction_poly = gpuntt::ReductionPolynomial::X_N_plus,
-            .stream = stream};
-
-        gpuntt::GPU_NTT_Inplace(o_c0, context_->ntt_table_->data(),
-                                context_->modulus_->data(), cfg_ntt,
-                                context_->Q_size, context_->Q_size);
+        encode_ckks_ntt(temp_complex.data(), o_c0, context_->ntt_table_->data(),
+                        context_->modulus_->data(), context_->Q_size,
+                        context_->n_power, stream);
 
         // ------------------ Fresh Cipher Stage ------------------
 

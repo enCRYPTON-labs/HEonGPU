@@ -138,24 +138,10 @@ namespace heongpu
         gpufft::GPU_Special_FFT(temp_complex.data(),
                                 special_ifft_roots_table_->data(), cfg_ifft, 1);
 
-        encode_kernel_ckks_conversion<<<dim3(((slot_count_) >> 8), 1, 1), 256,
-                                        0, stream>>>(
-            output_memory.data(), temp_complex.data(),
-            context_->modulus_->data(), context_->Q_size, two_pow_64,
-            reverse_order->data(), context_->n_power);
-        HEONGPU_CUDA_CHECK(cudaGetLastError());
-
-        gpuntt::ntt_rns_configuration<Data64> cfg_ntt = {
-            .n_power = context_->n_power,
-            .ntt_type = gpuntt::FORWARD,
-            .ntt_layout = gpuntt::PerPolynomial,
-            .reduction_poly = gpuntt::ReductionPolynomial::X_N_plus,
-            .stream = stream};
-
-        gpuntt::GPU_NTT_Inplace(output_memory.data(),
-                                context_->ntt_table_->data(),
-                                context_->modulus_->data(), cfg_ntt,
-                                context_->Q_size, context_->Q_size);
+        encode_ckks_ntt(temp_complex.data(), output_memory.data(),
+                        context_->ntt_table_->data(),
+                        context_->modulus_->data(), context_->Q_size,
+                        context_->n_power, stream);
 
         plain.scale_ = scale;
 
@@ -196,24 +182,10 @@ namespace heongpu
         gpufft::GPU_Special_FFT(temp_complex.data(),
                                 special_ifft_roots_table_->data(), cfg_ifft, 1);
 
-        encode_kernel_ckks_conversion<<<dim3(((slot_count_) >> 8), 1, 1), 256,
-                                        0, stream>>>(
-            output_memory.data(), temp_complex.data(),
-            context_->modulus_->data(), context_->Q_size, two_pow_64,
-            reverse_order->data(), context_->n_power);
-        HEONGPU_CUDA_CHECK(cudaGetLastError());
-
-        gpuntt::ntt_rns_configuration<Data64> cfg_ntt = {
-            .n_power = context_->n_power,
-            .ntt_type = gpuntt::FORWARD,
-            .ntt_layout = gpuntt::PerPolynomial,
-            .reduction_poly = gpuntt::ReductionPolynomial::X_N_plus,
-            .stream = stream};
-
-        gpuntt::GPU_NTT_Inplace(output_memory.data(),
-                                context_->ntt_table_->data(),
-                                context_->modulus_->data(), cfg_ntt,
-                                context_->Q_size, context_->Q_size);
+        encode_ckks_ntt(temp_complex.data(), output_memory.data(),
+                        context_->ntt_table_->data(),
+                        context_->modulus_->data(), context_->Q_size,
+                        context_->n_power, stream);
 
         plain.scale_ = scale;
 
@@ -331,24 +303,10 @@ namespace heongpu
         gpufft::GPU_Special_FFT(message_gpu.data(),
                                 special_ifft_roots_table_->data(), cfg_ifft, 1);
 
-        encode_kernel_ckks_conversion<<<dim3(((slot_count_) >> 8), 1, 1), 256,
-                                        0, stream>>>(
-            output_memory.data(), message_gpu.data(),
-            context_->modulus_->data(), context_->Q_size, two_pow_64,
-            reverse_order->data(), context_->n_power);
-        HEONGPU_CUDA_CHECK(cudaGetLastError());
-
-        gpuntt::ntt_rns_configuration<Data64> cfg_ntt = {
-            .n_power = context_->n_power,
-            .ntt_type = gpuntt::FORWARD,
-            .ntt_layout = gpuntt::PerPolynomial,
-            .reduction_poly = gpuntt::ReductionPolynomial::X_N_plus,
-            .stream = stream};
-
-        gpuntt::GPU_NTT_Inplace(output_memory.data(),
-                                context_->ntt_table_->data(),
-                                context_->modulus_->data(), cfg_ntt,
-                                context_->Q_size, context_->Q_size);
+        encode_ckks_ntt(message_gpu.data(), output_memory.data(),
+                        context_->ntt_table_->data(),
+                        context_->modulus_->data(), context_->Q_size,
+                        context_->n_power, stream);
 
         plain.scale_ = scale;
 
@@ -384,24 +342,10 @@ namespace heongpu
         gpufft::GPU_Special_FFT(message_gpu.data(),
                                 special_ifft_roots_table_->data(), cfg_ifft, 1);
 
-        encode_kernel_ckks_conversion<<<dim3(((slot_count_) >> 8), 1, 1), 256,
-                                        0, stream>>>(
-            output_memory.data(), message_gpu.data(),
-            context_->modulus_->data(), context_->Q_size, two_pow_64,
-            reverse_order->data(), context_->n_power);
-        HEONGPU_CUDA_CHECK(cudaGetLastError());
-
-        gpuntt::ntt_rns_configuration<Data64> cfg_ntt = {
-            .n_power = context_->n_power,
-            .ntt_type = gpuntt::FORWARD,
-            .ntt_layout = gpuntt::PerPolynomial,
-            .reduction_poly = gpuntt::ReductionPolynomial::X_N_plus,
-            .stream = stream};
-
-        gpuntt::GPU_NTT_Inplace(output_memory.data(),
-                                context_->ntt_table_->data(),
-                                context_->modulus_->data(), cfg_ntt,
-                                context_->Q_size, context_->Q_size);
+        encode_ckks_ntt(message_gpu.data(), output_memory.data(),
+                        context_->ntt_table_->data(),
+                        context_->modulus_->data(), context_->Q_size,
+                        context_->n_power, stream);
 
         plain.scale_ = scale;
 
@@ -480,7 +424,8 @@ namespace heongpu
         }
 
         DeviceVector<Complex64> temp_complex(context_->n, stream);
-        encode_kernel_compose<<<dim3((slot_count_ >> 8), 1, 1), 256, 0,
+        encode_kernel_compose<<<dim3((slot_count_ >> 5), 1, 1), 64,
+                                64 * current_modulus_count * sizeof(Data64),
                                 stream>>>(
             temp_complex.data(), temp_plain.data(), context_->modulus_->data(),
             context_->Mi_inv_->data() + location1,
@@ -548,7 +493,8 @@ namespace heongpu
 
         DeviceVector<Complex64> temp_complex(context_->n, stream);
 
-        encode_kernel_compose<<<dim3((slot_count_ >> 8), 1, 1), 256, 0,
+        encode_kernel_compose<<<dim3((slot_count_ >> 5), 1, 1), 64,
+                                64 * current_modulus_count * sizeof(Data64),
                                 stream>>>(
             temp_complex.data(), temp_plain.data(), context_->modulus_->data(),
             context_->Mi_inv_->data() + location1,
@@ -613,8 +559,9 @@ namespace heongpu
             counter--;
         }
 
-        decode_kernel_coeff_ckks_compose<<<dim3((context_->n >> 8), 1, 1), 256,
-                                           0, stream>>>(
+        decode_kernel_coeff_ckks_compose<<<
+            dim3((context_->n >> 6), 1, 1), 64,
+            64 * current_modulus_count * sizeof(Data64), stream>>>(
             message_gpu.data(), temp_plain.data(), context_->modulus_->data(),
             context_->Mi_inv_->data() + location1,
             context_->Mi_->data() + location2,
@@ -664,8 +611,9 @@ namespace heongpu
             counter--;
         }
 
-        decode_kernel_coeff_ckks_compose<<<dim3((context_->n >> 8), 1, 1), 256,
-                                           0, stream>>>(
+        decode_kernel_coeff_ckks_compose<<<
+            dim3((context_->n >> 6), 1, 1), 64,
+            64 * current_modulus_count * sizeof(Data64), stream>>>(
             message_gpu.data(), temp_plain.data(), context_->modulus_->data(),
             context_->Mi_inv_->data() + location1,
             context_->Mi_->data() + location2,
@@ -716,7 +664,8 @@ namespace heongpu
             counter--;
         }
 
-        encode_kernel_compose<<<dim3((slot_count_ >> 8), 1, 1), 256, 0,
+        encode_kernel_compose<<<dim3((slot_count_ >> 5), 1, 1), 64,
+                                64 * current_modulus_count * sizeof(Data64),
                                 stream>>>(
             message_gpu.data(), temp_plain.data(), context_->modulus_->data(),
             context_->Mi_inv_->data() + location1,
@@ -778,7 +727,8 @@ namespace heongpu
             counter--;
         }
 
-        encode_kernel_compose<<<dim3((slot_count_ >> 8), 1, 1), 256, 0,
+        encode_kernel_compose<<<dim3((slot_count_ >> 5), 1, 1), 64,
+                                64 * current_modulus_count * sizeof(Data64),
                                 stream>>>(
             message_gpu.data(), temp_plain.data(), context_->modulus_->data(),
             context_->Mi_inv_->data() + location1,

@@ -2145,22 +2145,9 @@ namespace heongpu
         gpufft::GPU_Special_FFT(input, special_ifft_roots_table_->data(),
                                 cfg_ifft, 1);
 
-        encode_kernel_ckks_conversion<<<dim3(((slot_count_) >> 8), 1, 1),
-                                        256>>>(
-            output, input, context_->modulus_->data(), rns_count, two_pow_64_,
-            reverse_order_->data(), context_->n_power);
-        HEONGPU_CUDA_CHECK(cudaGetLastError());
-
-        gpuntt::ntt_rns_configuration<Data64> cfg_ntt = {
-            .n_power = context_->n_power,
-            .ntt_type = gpuntt::FORWARD,
-            .ntt_layout = gpuntt::PerPolynomial,
-            .reduction_poly = gpuntt::ReductionPolynomial::X_N_plus,
-            .stream = 0};
-
-        gpuntt::GPU_NTT_Inplace(output, context_->ntt_table_->data(),
-                                context_->modulus_->data(), cfg_ntt, rns_count,
-                                rns_count);
+        encode_ckks_ntt(input, output, context_->ntt_table_->data(),
+                        context_->modulus_->data(), rns_count,
+                        context_->n_power, 0);
     }
 
     __host__ void HEOperator<Scheme::CKKS>::quick_ckks_encoder_constant_complex(
@@ -2189,23 +2176,10 @@ namespace heongpu
         gpufft::GPU_Special_FFT(message_gpu.data(),
                                 special_ifft_roots_table_->data(), cfg_ifft, 1);
 
-        encode_kernel_ckks_conversion<<<dim3(((slot_count_) >> 8), 1, 1), 256,
-                                        0, stream>>>(
-            output, message_gpu.data(), context_->modulus_->data(),
-            context_->Q_size, two_pow_64_, reverse_order_->data(),
-            context_->n_power);
-        HEONGPU_CUDA_CHECK(cudaGetLastError());
-
-        gpuntt::ntt_rns_configuration<Data64> cfg_ntt = {
-            .n_power = context_->n_power,
-            .ntt_type = gpuntt::FORWARD,
-            .ntt_layout = gpuntt::PerPolynomial,
-            .reduction_poly = gpuntt::ReductionPolynomial::X_N_plus,
-            .stream = stream};
-
-        gpuntt::GPU_NTT_Inplace(output, context_->ntt_table_->data(),
-                                context_->modulus_->data(), cfg_ntt,
-                                context_->Q_size, context_->Q_size);
+        encode_ckks_ntt(message_gpu.data(), output,
+                        context_->ntt_table_->data(),
+                        context_->modulus_->data(), context_->Q_size,
+                        context_->n_power, stream);
     }
 
     __host__ void HEOperator<Scheme::CKKS>::quick_ckks_encoder_constant_double(

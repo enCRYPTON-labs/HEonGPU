@@ -55,67 +55,15 @@ namespace heongpu
         Data64* ct0 = ciphertext.data();
         Data64* ct1 = ciphertext.data() + (Q_size << n_power);
 
-        DeviceVector<Data64> temp_memory(2 * n * Q_size, stream);
-        Data64* ct0_temp = temp_memory.data();
-        Data64* ct1_temp = temp_memory.data() + (Q_size << n_power);
-
-        gpuntt::ntt_rns_configuration<Data64> cfg_ntt = {
-            .n_power = n_power,
-            .ntt_type = gpuntt::FORWARD,
-            .ntt_layout = gpuntt::PerPolynomial,
-            .reduction_poly = gpuntt::ReductionPolynomial::X_N_plus,
-            .stream = stream};
-        if (!ciphertext.in_ntt_domain_)
-        {
-            gpuntt::GPU_NTT(ct1, ct1_temp, ctx->ntt_table_->data(),
-                            ctx->modulus_->data(), cfg_ntt, Q_size, Q_size);
-
-            sk_multiplication<<<dim3((n >> 8), Q_size, 1), 256, 0, stream>>>(
-                ct1_temp, secret_key_.data(), ct1_temp, ctx->modulus_->data(),
-                n_power, Q_size);
-            HEONGPU_CUDA_CHECK(cudaGetLastError());
-        }
-        else
-        {
-            sk_multiplication<<<dim3((n >> 8), Q_size, 1), 256, 0, stream>>>(
-                ct1, secret_key_.data(), ct1_temp, ctx->modulus_->data(),
-                n_power, Q_size);
-            HEONGPU_CUDA_CHECK(cudaGetLastError());
-        }
-
-        gpuntt::ntt_rns_configuration<Data64> cfg_intt = {
-            .n_power = n_power,
-            .ntt_type = gpuntt::INVERSE,
-            .ntt_layout = gpuntt::PerPolynomial,
-            .reduction_poly = gpuntt::ReductionPolynomial::X_N_plus,
-            .mod_inverse = ctx->n_inverse_->data(),
-            .stream = stream};
-
-        if (ciphertext.in_ntt_domain_)
-        {
-            // TODO: merge these NTTs
-            gpuntt::GPU_INTT(ct0, ct0_temp, ctx->intt_table_->data(),
-                             ctx->modulus_->data(), cfg_intt, Q_size, Q_size);
-
-            gpuntt::GPU_INTT_Inplace(ct1_temp, ctx->intt_table_->data(),
-                                     ctx->modulus_->data(), cfg_intt, Q_size,
-                                     Q_size);
-
-            ct0 = ct0_temp;
-        }
-        else
-        {
-            gpuntt::GPU_INTT_Inplace(ct1_temp, ctx->intt_table_->data(),
-                                     ctx->modulus_->data(), cfg_intt, Q_size,
-                                     Q_size);
-        }
-
-        decryption_kernel<<<dim3((n >> 8), 1, 1), 256, 0, stream>>>(
-            ct0, ct1_temp, output_memory.data(), ctx->modulus_->data(),
-            ctx->plain_modulus_, ctx->gamma_, ctx->Qi_t_->data(),
-            ctx->Qi_gamma_->data(), ctx->Qi_inverse_->data(), ctx->mulq_inv_t_,
-            ctx->mulq_inv_gamma_, ctx->inv_gamma_, n_power, Q_size);
-        HEONGPU_CUDA_CHECK(cudaGetLastError());
+        DeviceVector<Data64> temp_memory(4 * n * Q_size, stream);
+        decryption_intt(ct0, ct1, secret_key_.data(), output_memory.data(),
+                        temp_memory.data(), ctx->ntt_table_->data(),
+                        ctx->intt_table_->data(), ctx->modulus_->data(),
+                        ctx->n_inverse_->data(), ctx->plain_modulus_,
+                        ctx->gamma_, ctx->Qi_t_->data(), ctx->Qi_gamma_->data(),
+                        ctx->Qi_inverse_->data(), ctx->mulq_inv_t_,
+                        ctx->mulq_inv_gamma_, ctx->inv_gamma_, Q_size,
+                        ciphertext.in_ntt_domain_, n_power, stream);
 
         plaintext.memory_set(std::move(output_memory));
     }

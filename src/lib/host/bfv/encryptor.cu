@@ -50,10 +50,9 @@ namespace heongpu
 
         DeviceVector<Data64> output_memory((2 * n * Q_size), stream);
 
-        DeviceVector<Data64> gpu_space(5 * Q_prime_size * n, stream);
+        DeviceVector<Data64> gpu_space(3 * Q_prime_size * n, stream);
         Data64* u_poly = gpu_space.data();
         Data64* error_poly = u_poly + (Q_prime_size * n);
-        Data64* pk_u_poly = error_poly + (2 * Q_prime_size * n);
 
         RandomNumberGenerator::instance()
             .modular_ternary_random_number_generation(
@@ -65,41 +64,20 @@ namespace heongpu
                 error_std_dev, error_poly, ctx->modulus_->data(), n_power,
                 Q_prime_size, 2, stream);
 
-        gpuntt::ntt_rns_configuration<Data64> cfg_ntt = {
-            .n_power = n_power,
-            .ntt_type = gpuntt::FORWARD,
-            .ntt_layout = gpuntt::PerPolynomial,
-            .reduction_poly = gpuntt::ReductionPolynomial::X_N_plus,
-            .stream = stream};
+        BFVScaledPlaintext plain;
+        plain.message = plaintext.data();
+        plain.coeffdiv_plain = ctx->coeeff_div_plainmod_->data();
+        plain.plain_modulus = ctx->plain_modulus_;
+        plain.Q_mod_t = ctx->Q_mod_t_;
+        plain.upper_threshold = ctx->upper_threshold_;
 
-        gpuntt::GPU_NTT_Inplace(u_poly, ctx->ntt_table_->data(),
-                                ctx->modulus_->data(), cfg_ntt, Q_prime_size,
-                                Q_prime_size);
-
-        pk_u_kernel<<<dim3((n >> 8), Q_prime_size, 2), 256, 0, stream>>>(
-            public_key_.data(), u_poly, pk_u_poly, ctx->modulus_->data(),
-            n_power, Q_prime_size);
-        HEONGPU_CUDA_CHECK(cudaGetLastError());
-
-        gpuntt::ntt_rns_configuration<Data64> cfg_intt = {
-            .n_power = n_power,
-            .ntt_type = gpuntt::INVERSE,
-            .ntt_layout = gpuntt::PerPolynomial,
-            .reduction_poly = gpuntt::ReductionPolynomial::X_N_plus,
-            .mod_inverse = ctx->n_inverse_->data(),
-            .stream = stream};
-
-        gpuntt::GPU_INTT_Inplace(pk_u_poly, ctx->intt_table_->data(),
-                                 ctx->modulus_->data(), cfg_intt,
-                                 2 * Q_prime_size, Q_prime_size);
-
-        enc_div_lastq_bfv_kernel<<<dim3((n >> 8), Q_size, 2), 256, 0, stream>>>(
-            pk_u_poly, error_poly, plaintext.data(), output_memory.data(),
-            ctx->modulus_->data(), ctx->half_p_->data(), ctx->half_mod_->data(),
-            ctx->last_q_modinv_->data(), ctx->plain_modulus_, ctx->Q_mod_t_,
-            ctx->upper_threshold_, ctx->coeeff_div_plainmod_->data(), n_power,
-            Q_prime_size, Q_size, P_size);
-        HEONGPU_CUDA_CHECK(cudaGetLastError());
+        DeviceVector<Data64> temp(2 * n * (Q_prime_size + P_size), stream);
+        public_key_encryption_intt(
+            u_poly, error_poly, public_key_.data(), plain, output_memory.data(),
+            temp.data(), ctx->ntt_table_->data(), ctx->intt_table_->data(),
+            ctx->modulus_->data(), ctx->n_inverse_->data(),
+            ctx->half_p_->data(), ctx->half_mod_->data(),
+            ctx->last_q_modinv_->data(), Q_size, P_size, n_power, stream);
 
         ciphertext.memory_set(std::move(output_memory));
     }

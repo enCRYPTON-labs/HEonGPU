@@ -162,73 +162,99 @@ namespace heongpu
 
     //
 
-    __global__ void
-    encode_kernel_ckks_conversion(Data64* plaintext, Complex64* complex_message,
-                                  Modulus64* modulus, int coeff_modulus_count,
-                                  double two_pow_64, int* reverse_order,
-                                  int n_power)
+    // The CRT composition of one coefficient of plaintext (count limbs),
+    // centered and divided by scale. The big integer lives at
+    // compose[k * stride] (dynamic shared memory).
+    __device__ __forceinline__ double
+    compose_coefficient(const Data64* plaintext, int coefficient,
+                        Modulus64* modulus, const Data64* Mi_inv,
+                        const Data64* Mi, const Data64* upper_half_threshold,
+                        const Data64* decryption_modulus, int count,
+                        double scale, double two_pow_64, int n_power,
+                        Data64* compose, int stride)
     {
-        int idx = blockIdx.x * blockDim.x + threadIdx.x; // slot_count
-
-        int order = reverse_order[idx];
-        Complex64 partial_message = complex_message[order];
-
-        double coeff_double = round(partial_message.real());
-        bool is_negative = signbit(coeff_double);
-        coeff_double = fabs(coeff_double);
-
-        // Change Type
-        Data64 coeff[2] = {
-            static_cast<std::uint64_t>(fmod(coeff_double, two_pow_64)),
-            static_cast<std::uint64_t>(coeff_double / two_pow_64)};
-
-        if (is_negative)
+        for (int k = 0; k < count; k++)
         {
-            for (int i = 0; i < coeff_modulus_count; i++)
-            {
-                Data64 temp = OPERATOR_GPU_64::reduce(coeff, modulus[i]);
-                plaintext[idx + (i << n_power)] =
-                    OPERATOR_GPU_64::sub(modulus[i].value, temp, modulus[i]);
-            }
-        }
-        else
-        {
-            for (int i = 0; i < coeff_modulus_count; i++)
-            {
-                plaintext[idx + (i << n_power)] =
-                    OPERATOR_GPU_64::reduce(coeff, modulus[i]);
-            }
+            compose[k * stride] = 0;
         }
 
-        // TODO: make it efficient
-        int offset = 1 << (n_power - 1);
-
-        double coeff_double2 = round(partial_message.imag());
-        bool is_negative2 = signbit(coeff_double2);
-        coeff_double2 = fabs(coeff_double2);
-
-        // Change Type
-        Data64 coeff2[2] = {
-            static_cast<std::uint64_t>(fmod(coeff_double2, two_pow_64)),
-            static_cast<std::uint64_t>(coeff_double2 / two_pow_64)};
-
-        if (is_negative2)
+        for (int i = 0; i < count; i++)
         {
-            for (int i = 0; i < coeff_modulus_count; i++)
+            Data64 base = plaintext[coefficient + (i << n_power)];
+            Data64 temp = OPERATOR_GPU_64::mult(base, Mi_inv[i], modulus[i]);
+
+            // compose = (compose + Mi_i * temp) mod 2^(64 * count)
+            const Data64* row = Mi + (i * count);
+            Data64 carry = 0;
+            for (int k = 0; k < count; k++)
             {
-                Data64 temp = OPERATOR_GPU_64::reduce(coeff2, modulus[i]);
-                plaintext[idx + offset + (i << n_power)] =
-                    OPERATOR_GPU_64::sub(modulus[i].value, temp, modulus[i]);
+                const Data64 low = row[k] * temp;
+                Data64 sum = compose[k * stride] + low;
+                Data64 next = (sum < low);
+                sum += carry;
+                next += (sum < carry);
+                compose[k * stride] = sum;
+                carry = __umul64hi(row[k], temp) + next;
+            }
+
+            // compose >= Q: compose -= Q
+            int k = count - 1;
+            while (k >= 0 && compose[k * stride] == decryption_modulus[k])
+            {
+                k--;
+            }
+            if (k < 0 || compose[k * stride] > decryption_modulus[k])
+            {
+                Data64 borrow = 0;
+                for (int j = 0; j < count; j++)
+                {
+                    const Data64 word = compose[j * stride];
+                    const Data64 diff = word - decryption_modulus[j] - borrow;
+                    borrow = (word < decryption_modulus[j]) ||
+                             (word == decryption_modulus[j] && borrow);
+                    compose[j * stride] = diff;
+                }
             }
         }
-        else
+
+        // compose >= upper_half_threshold: the value is negative.
+        int k = count - 1;
+        while (k >= 0 && compose[k * stride] == upper_half_threshold[k])
         {
-            for (int i = 0; i < coeff_modulus_count; i++)
+            k--;
+        }
+        const bool negative =
+            (k < 0 || compose[k * stride] > upper_half_threshold[k]);
+
+        double result = double(0.0);
+        double scaled_two_pow_64 = double(1.0) / scale;
+        for (int j = 0; j < count; j++, scaled_two_pow_64 *= two_pow_64)
+        {
+            const Data64 word = compose[j * stride];
+            if (negative)
             {
-                plaintext[idx + offset + (i << n_power)] =
-                    OPERATOR_GPU_64::reduce(coeff2, modulus[i]);
+                if (word > decryption_modulus[j])
+                {
+                    auto diff = word - decryption_modulus[j];
+                    result +=
+                        diff ? static_cast<double>(diff) * scaled_two_pow_64
+                             : 0.0;
+                }
+                else
+                {
+                    auto diff = decryption_modulus[j] - word;
+                    result -=
+                        diff ? static_cast<double>(diff) * scaled_two_pow_64
+                             : 0.0;
+                }
+            }
+            else
+            {
+                result +=
+                    word ? static_cast<double>(word) * scaled_two_pow_64 : 0.0;
             }
         }
+        return result;
     }
 
     __global__ void encode_kernel_compose(
@@ -237,151 +263,29 @@ namespace heongpu
         Data64* decryption_modulus, int coeff_modulus_count, double scale,
         double two_pow_64, int* reverse_order, int n_power)
     {
-        int idx = blockIdx.x * blockDim.x + threadIdx.x; // slot_count
-        double inv_scale = double(1.0) / scale;
-        double two_pow_64_reg = two_pow_64;
-        int offset = 1 << (n_power - 1);
+        // One thread per coefficient: coefficient slot is the real part and
+        // coefficient slot + N/2 the imaginary part of slot.
+        extern __shared__ Data64 compose_shared[];
+        int idx = blockIdx.x * blockDim.x + threadIdx.x;
+        int slot_count = (gridDim.x * blockDim.x) >> 1;
+        int part = (idx >= slot_count) ? 1 : 0;
+        int slot = idx - part * slot_count;
 
-        Data64 compose_result[50]; // TODO: Define size as global variable
-        Data64 big_integer_result[50]; // TODO: Define size as global variable
+        double result = compose_coefficient(
+            plaintext, slot + (part << (n_power - 1)), modulus, Mi_inv, Mi,
+            upper_half_threshold, decryption_modulus, coeff_modulus_count,
+            scale, two_pow_64, n_power, compose_shared + threadIdx.x,
+            blockDim.x);
 
-        biginteger::set_zero(compose_result, coeff_modulus_count);
-
-#pragma unroll
-        for (int i = 0; i < coeff_modulus_count; i++)
+        int order = reverse_order[slot];
+        if (part == 0)
         {
-            Data64 base = plaintext[idx + (i << n_power)];
-            Data64 temp = OPERATOR_GPU_64::mult(base, Mi_inv[i], modulus[i]);
-
-            biginteger::multiply(Mi + (i * coeff_modulus_count),
-                                 coeff_modulus_count, temp, big_integer_result,
-                                 coeff_modulus_count);
-
-            int carry = biginteger::add_inplace(
-                compose_result, big_integer_result, coeff_modulus_count);
-
-            bool check = biginteger::is_greater_or_equal(
-                compose_result, decryption_modulus, coeff_modulus_count);
-
-            if (check)
-            {
-                biginteger::sub2(compose_result, decryption_modulus,
-                                 coeff_modulus_count, compose_result);
-            }
-        }
-
-        double result_real = double(0.0);
-
-        bool check1 = biginteger::is_greater_or_equal(
-            compose_result, upper_half_threshold, coeff_modulus_count);
-
-        if (check1)
-        {
-            double scaled_two_pow_64 = inv_scale;
-            for (std::size_t j = 0; j < coeff_modulus_count;
-                 j++, scaled_two_pow_64 *= two_pow_64_reg)
-            {
-                if (compose_result[j] > decryption_modulus[j])
-                {
-                    auto diff = compose_result[j] - decryption_modulus[j];
-                    result_real +=
-                        diff ? static_cast<double>(diff) * scaled_two_pow_64
-                             : 0.0;
-                }
-                else
-                {
-                    auto diff = decryption_modulus[j] - compose_result[j];
-                    result_real -=
-                        diff ? static_cast<double>(diff) * scaled_two_pow_64
-                             : 0.0;
-                }
-            }
+            complex_message[order].real() = result;
         }
         else
         {
-            double scaled_two_pow_64 = inv_scale;
-            for (std::size_t j = 0; j < coeff_modulus_count;
-                 j++, scaled_two_pow_64 *= two_pow_64_reg)
-            {
-                auto curr_coeff = compose_result[j];
-                result_real += curr_coeff ? static_cast<double>(curr_coeff) *
-                                                scaled_two_pow_64
-                                          : 0.0;
-            }
+            complex_message[order].imag() = result;
         }
-
-        //////////////////////////
-        //////////////////////////
-        // TODO: make it efficient
-        biginteger::set_zero(compose_result, coeff_modulus_count);
-
-#pragma unroll
-        for (int i = 0; i < coeff_modulus_count; i++)
-        {
-            Data64 base = plaintext[idx + offset + (i << n_power)];
-            Data64 temp = OPERATOR_GPU_64::mult(base, Mi_inv[i], modulus[i]);
-
-            biginteger::multiply(Mi + (i * coeff_modulus_count),
-                                 coeff_modulus_count, temp, big_integer_result,
-                                 coeff_modulus_count);
-
-            int carry = biginteger::add_inplace(
-                compose_result, big_integer_result, coeff_modulus_count);
-
-            bool check = biginteger::is_greater_or_equal(
-                compose_result, decryption_modulus, coeff_modulus_count);
-
-            if (check)
-            {
-                biginteger::sub2(compose_result, decryption_modulus,
-                                 coeff_modulus_count, compose_result);
-            }
-        }
-
-        double result_imag = double(0.0);
-
-        bool check2 = biginteger::is_greater_or_equal(
-            compose_result, upper_half_threshold, coeff_modulus_count);
-
-        if (check2)
-        {
-            double scaled_two_pow_64 = inv_scale;
-            for (std::size_t j = 0; j < coeff_modulus_count;
-                 j++, scaled_two_pow_64 *= two_pow_64_reg)
-            {
-                if (compose_result[j] > decryption_modulus[j])
-                {
-                    auto diff = compose_result[j] - decryption_modulus[j];
-                    result_imag +=
-                        diff ? static_cast<double>(diff) * scaled_two_pow_64
-                             : 0.0;
-                }
-                else
-                {
-                    auto diff = decryption_modulus[j] - compose_result[j];
-                    result_imag -=
-                        diff ? static_cast<double>(diff) * scaled_two_pow_64
-                             : 0.0;
-                }
-            }
-        }
-        else
-        {
-            double scaled_two_pow_64 = inv_scale;
-            for (std::size_t j = 0; j < coeff_modulus_count;
-                 j++, scaled_two_pow_64 *= two_pow_64_reg)
-            {
-                auto curr_coeff = compose_result[j];
-                result_imag += curr_coeff ? static_cast<double>(curr_coeff) *
-                                                scaled_two_pow_64
-                                          : 0.0;
-            }
-        }
-
-        Complex64 result_c(result_real, result_imag);
-
-        int order = reverse_order[idx];
-        complex_message[order] = result_c;
     }
 
     __global__ void decode_kernel_coeff_ckks_compose(
@@ -389,78 +293,12 @@ namespace heongpu
         Data64* Mi, Data64* upper_half_threshold, Data64* decryption_modulus,
         int coeff_modulus_count, double scale, double two_pow_64, int n_power)
     {
+        extern __shared__ Data64 compose_shared[];
         int idx = blockIdx.x * blockDim.x + threadIdx.x;
-        double inv_scale = double(1.0) / scale;
-        double two_pow_64_reg = two_pow_64;
-
-        Data64 compose_result[50]; // TODO: Define size as global variable
-        Data64 big_integer_result[50]; // TODO: Define size as global variable
-
-        biginteger::set_zero(compose_result, coeff_modulus_count);
-
-#pragma unroll
-        for (int i = 0; i < coeff_modulus_count; i++)
-        {
-            Data64 base = plaintext[idx + (i << n_power)];
-            Data64 temp = OPERATOR_GPU_64::mult(base, Mi_inv[i], modulus[i]);
-
-            biginteger::multiply(Mi + (i * coeff_modulus_count),
-                                 coeff_modulus_count, temp, big_integer_result,
-                                 coeff_modulus_count);
-
-            biginteger::add_inplace(compose_result, big_integer_result,
-                                    coeff_modulus_count);
-
-            bool check = biginteger::is_greater_or_equal(
-                compose_result, decryption_modulus, coeff_modulus_count);
-
-            if (check)
-            {
-                biginteger::sub2(compose_result, decryption_modulus,
-                                 coeff_modulus_count, compose_result);
-            }
-        }
-
-        double result_real = 0.0;
-        bool is_negative = biginteger::is_greater_or_equal(
-            compose_result, upper_half_threshold, coeff_modulus_count);
-
-        if (is_negative)
-        {
-            double scaled_two_pow_64 = inv_scale;
-            for (std::size_t j = 0; j < coeff_modulus_count;
-                 j++, scaled_two_pow_64 *= two_pow_64_reg)
-            {
-                if (compose_result[j] > decryption_modulus[j])
-                {
-                    auto diff = compose_result[j] - decryption_modulus[j];
-                    result_real +=
-                        diff ? static_cast<double>(diff) * scaled_two_pow_64
-                             : 0.0;
-                }
-                else
-                {
-                    auto diff = decryption_modulus[j] - compose_result[j];
-                    result_real -=
-                        diff ? static_cast<double>(diff) * scaled_two_pow_64
-                             : 0.0;
-                }
-            }
-        }
-        else
-        {
-            double scaled_two_pow_64 = inv_scale;
-            for (std::size_t j = 0; j < coeff_modulus_count;
-                 j++, scaled_two_pow_64 *= two_pow_64_reg)
-            {
-                auto curr_coeff = compose_result[j];
-                result_real += curr_coeff ? static_cast<double>(curr_coeff) *
-                                                scaled_two_pow_64
-                                          : 0.0;
-            }
-        }
-
-        message[idx] = result_real;
+        message[idx] = compose_coefficient(
+            plaintext, idx, modulus, Mi_inv, Mi, upper_half_threshold,
+            decryption_modulus, coeff_modulus_count, scale, two_pow_64, n_power,
+            compose_shared + threadIdx.x, blockDim.x);
     }
 
 } // namespace heongpu
