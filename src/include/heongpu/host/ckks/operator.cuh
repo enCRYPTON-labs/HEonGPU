@@ -1938,9 +1938,8 @@ namespace heongpu
                       const ExecutionOptions& options = ExecutionOptions())
         {
             Ciphertext<Scheme::CKKS> product(context_, options);
-            multiply(input1, input2, product, options);
-            relinearize_inplace(product, relin_key, options);
-            rescale_inplace(product, options);
+            multiply_relinearize_rescale(input1, input2, product, relin_key,
+                                         options);
             return sum_slots(product, galois_key, options);
         }
 
@@ -3185,11 +3184,9 @@ namespace heongpu
                                 output,
                                 [&](Ciphertext<Scheme::CKKS>& output_)
                                 {
-                                    multiply(input1_, input2_, output_,
-                                             options_inner);
-                                    relinearize_inplace(output_, relin_key,
-                                                        options_inner);
-                                    rescale_inplace(output_, options_inner);
+                                    multiply_relinearize_rescale(
+                                        input1_, input2_, output_, relin_key,
+                                        options_inner);
                                 },
                                 options);
                         },
@@ -3337,12 +3334,9 @@ namespace heongpu
                                 output,
                                 [&](Ciphertext<Scheme::CKKS>& output_)
                                 {
-                                    multiply(input1_, input2_, inner_input1,
-                                             options_inner);
-                                    relinearize_inplace(inner_input1, relin_key,
-                                                        options_inner);
-                                    rescale_inplace(inner_input1,
-                                                    options_inner);
+                                    multiply_relinearize_rescale(
+                                        input1_, input2_, inner_input1,
+                                        relin_key, options_inner);
 
                                     add(input1_, input2_, inner_input2,
                                         options_inner);
@@ -3514,12 +3508,9 @@ namespace heongpu
                                 output,
                                 [&](Ciphertext<Scheme::CKKS>& output_)
                                 {
-                                    multiply(input1_, input2_, inner_input1,
-                                             options_inner);
-                                    relinearize_inplace(inner_input1, relin_key,
-                                                        options_inner);
-                                    rescale_inplace(inner_input1,
-                                                    options_inner);
+                                    multiply_relinearize_rescale(
+                                        input1_, input2_, inner_input1,
+                                        relin_key, options_inner);
                                     add(inner_input1, inner_input1,
                                         inner_input1, options_inner);
 
@@ -3690,11 +3681,9 @@ namespace heongpu
                                 output,
                                 [&](Ciphertext<Scheme::CKKS>& output_)
                                 {
-                                    multiply(input1_, input2_, output_,
-                                             options_inner);
-                                    relinearize_inplace(output_, relin_key,
-                                                        options_inner);
-                                    rescale_inplace(output_, options_inner);
+                                    multiply_relinearize_rescale(
+                                        input1_, input2_, output_, relin_key,
+                                        options_inner);
                                     one_minus_cipher_inplace(output_,
                                                              options_inner);
                                 },
@@ -3847,12 +3836,9 @@ namespace heongpu
                                 output,
                                 [&](Ciphertext<Scheme::CKKS>& output_)
                                 {
-                                    multiply(input1_, input2_, inner_input1,
-                                             options_inner);
-                                    relinearize_inplace(inner_input1, relin_key,
-                                                        options_inner);
-                                    rescale_inplace(inner_input1,
-                                                    options_inner);
+                                    multiply_relinearize_rescale(
+                                        input1_, input2_, inner_input1,
+                                        relin_key, options_inner);
 
                                     add(input1_, input2_, inner_input2,
                                         options_inner);
@@ -4030,12 +4016,9 @@ namespace heongpu
                                 output,
                                 [&](Ciphertext<Scheme::CKKS>& output_)
                                 {
-                                    multiply(input1_, input2_, inner_input1,
-                                             options_inner);
-                                    relinearize_inplace(inner_input1, relin_key,
-                                                        options_inner);
-                                    rescale_inplace(inner_input1,
-                                                    options_inner);
+                                    multiply_relinearize_rescale(
+                                        input1_, input2_, inner_input1,
+                                        relin_key, options_inner);
                                     add(inner_input1, inner_input1,
                                         inner_input1, options_inner);
 

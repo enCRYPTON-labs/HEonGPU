@@ -3193,8 +3193,8 @@ namespace heongpu
         for (int i = 0; i < eval_mod_config_.double_angle_; i++)
         {
             sqrt2pi *= sqrt2pi;
-            multiply_inplace(cipher_taylor, cipher_taylor, options);
-            relinearize_inplace(cipher_taylor, relin_key, options);
+            multiply_relinearize(cipher_taylor, cipher_taylor, cipher_taylor,
+                                 relin_key, options);
             add_inplace(cipher_taylor, cipher_taylor, options);
             add_plain_complex(cipher_taylor, Complex64(-sqrt2pi, 0.0),
                               cipher_taylor, options);
@@ -3244,21 +3244,21 @@ namespace heongpu
         {
             Ciphertext<Scheme::CKKS> tmp1 =
                 dropped_copy(cipher[b], x, options.stream_);
-            multiply(cipher[a], tmp1, cipher[power], options);
+            multiply_relinearize_rescale(cipher[a], tmp1, cipher[power],
+                                         relin_key, options);
         }
         else if (x > y)
         {
             Ciphertext<Scheme::CKKS> tmp =
                 dropped_copy(cipher[a], y, options.stream_);
-            multiply(tmp, cipher[b], cipher[power], options);
+            multiply_relinearize_rescale(tmp, cipher[b], cipher[power],
+                                         relin_key, options);
         }
         else
         {
-            multiply(cipher[a], cipher[b], cipher[power], options);
+            multiply_relinearize_rescale(cipher[a], cipher[b], cipher[power],
+                                         relin_key, options);
         }
-
-        relinearize_inplace(cipher[power], relin_key, options);
-        rescale_inplace(cipher[power], options);
 
         if (type == PolyType::chebyshev)
         {
@@ -3456,21 +3456,20 @@ namespace heongpu
         {
             Ciphertext<Scheme::CKKS> tmp = dropped_copy(
                 powered_ciphers[next_power], q_level, options.stream_);
-            multiply(result_q, tmp, result_q, options);
+            multiply_relinearize(result_q, tmp, result_q, relin_key, options);
         }
         else if (q_level > power_level)
         {
             Ciphertext<Scheme::CKKS> tmp1 =
                 dropped_copy(result_q, power_level, options.stream_);
-            multiply(tmp1, powered_ciphers[next_power], result_q, options);
+            multiply_relinearize(tmp1, powered_ciphers[next_power], result_q,
+                                 relin_key, options);
         }
         else
         {
-            multiply_inplace(result_q, powered_ciphers[next_power], options);
+            multiply_relinearize(result_q, powered_ciphers[next_power],
+                                 result_q, relin_key, options);
         }
-
-        relinearize_inplace(result_q, relin_key, options);
-        // rescale_inplace(result_q, options);
 
         Ciphertext<Scheme::CKKS> result_r = evaluate_poly_recurse(
             result_q.level(), result_q.scale_, base_scale, coeff_sr, log_split,

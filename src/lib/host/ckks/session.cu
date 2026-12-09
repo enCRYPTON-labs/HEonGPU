@@ -300,11 +300,8 @@ namespace heongpu
     {
         check_session(other);
         State& session = state();
-        Ciphertext<Scheme::CKKS> product = session.operators.multiply(
-            ciphertext_, other.ciphertext_, options());
-        session.operators.relinearize_inplace(product, session.relin(),
-                                              options());
-        return result(std::move(product));
+        return result(session.operators.multiply_relinearize(
+            ciphertext_, other.ciphertext_, session.relin(), options()));
     }
 
     CKKSCiphertext SessionCiphertext<Scheme::CKKS>::negate() const
