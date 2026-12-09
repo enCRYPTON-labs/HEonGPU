@@ -71,7 +71,7 @@ HEonGPU runs the NTT inside its own kernels with the device API of GPU-NTT, so t
 
 * **Key switching** (relinearization, rotation, conjugation and key switching of BFV and CKKS) runs as:
 
-  #. *ModUp in the first NTT stage*: each digit limb is lifted, or base-converted, to its prime while the first NTT stage loads it, so the decomposed digits are never written in coefficient form.
+  #. *ModUp in the first NTT stage*: each digit limb is lifted, or base-converted, to its prime while the first NTT stage loads it, so the decomposed digits are never written in coefficient form. The base conversion multiplies by precomputed Shoup constants of its matrix.
   #. *Key products in the last NTT stage*: one kernel ends the NTT of the digits of a prime and accumulates their products with the key, so the digits in the NTT domain are never written; BFV also starts the INTT there.
   #. *ModDown*: CKKS divides by the P primes in the NTT domain. Only the P limbs are transformed back; the rounding term of each Q limb is computed from them and transformed in the first NTT stage, and the division, the addition of :math:`c_0` and the automorphism of a rotation happen in the last NTT stage. ModDown is affine in each Q limb, so this gives the same result as dividing in coefficient form. BFV divides in the last INTT stage.
 
@@ -84,5 +84,11 @@ HEonGPU runs the NTT inside its own kernels with the device API of GPU-NTT, so t
 * **CKKS decoding** composes the CRT value of each coefficient in shared memory, one thread per coefficient.
 
 Hoisted rotations keep the digits in the NTT domain, since all rotations share them.
+
+The linear transforms of bootstrapping (CoeffToSlot and SlotToCoeff) use baby-step giant-step with the same building blocks:
+
+* One kernel computes up to eight baby steps from one read of the digits: the key products, the addition of :math:`P \cdot c_0` and the automorphism, which in the NTT domain is a permutation of the slots.
+* A giant step computes the inner product with the plaintext diagonals once for both components. :math:`u_1` is loaded into the first INTT stage, divided by P in coefficient form and decomposed. The last NTT stage of its digits forms the key products and adds :math:`u_0`; the same kernel applies the automorphism and adds the result to the sum of the giant steps.
+* The polynomial evaluation multiplies each power by its encoded coefficient and adds it to the result in one kernel. Operands at different levels are read at the lower level instead of being copied and reduced one level at a time.
 
 The fused kernels give the same results as the separate kernels, bit for bit. Their gain depends on the L2 cache: the data of a ciphertext with :math:`N = 2^{16}` and 30 primes (about 30 MB) fits in the 72 MB L2 cache of an RTX 4090, so the passes that fusion removes mostly hit L2. Fusion helps most where the data exceeds the L2 cache, such as the decomposition and the keys of key switching, and for small ring sizes, where the number of kernel launches dominates.
