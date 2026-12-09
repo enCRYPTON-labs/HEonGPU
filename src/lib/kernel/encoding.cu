@@ -140,6 +140,11 @@ namespace heongpu
     //////////////////////////////
     //////////////////////////////
 
+    __global__ void fill_complex_kernel(Complex64* output, Complex64 value)
+    {
+        output[blockIdx.x * blockDim.x + threadIdx.x] = value;
+    }
+
     __global__ void double_to_complex_kernel(double* input, Complex64* output)
     {
         int idx = blockIdx.x * blockDim.x + threadIdx.x;

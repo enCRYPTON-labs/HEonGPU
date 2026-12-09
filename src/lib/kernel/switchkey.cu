@@ -148,8 +148,7 @@ namespace heongpu
         int location_in = idx + (block_y << n_power) +
                           ((current_decomposition_count << n_power) * block_z);
         int location_out =
-            idx + (block_y << n_power) +
-            (((current_decomposition_count - 1) << n_power) * block_z);
+            idx + (block_y << n_power) + ((gridDim.y << n_power) * block_z);
 
         Data64 in_reg = input[location_in];
 

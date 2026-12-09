@@ -133,6 +133,29 @@ namespace heongpu
         out[location_ct] = ct;
     }
 
+    __global__ void
+    cipherplain_multiply_add_kernel(const Data64* cipher, const Data64* plain,
+                                    const Data64* addend, Data64* output,
+                                    Modulus64* modulus, int cipher_count,
+                                    int addend_count, int n_power)
+    {
+        const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+        const int limb = blockIdx.y;
+        const int component = blockIdx.z;
+        const Modulus64 q = modulus[limb];
+
+        const Data64 product = OPERATOR_GPU_64::mult(
+            cipher[((size_t(component) * cipher_count + limb) << n_power) +
+                   idx],
+            plain[(size_t(limb) << n_power) + idx], q);
+        output[((size_t(component) * gridDim.y + limb) << n_power) + idx] =
+            OPERATOR_GPU_64::add(
+                product,
+                addend[((size_t(component) * addend_count + limb) << n_power) +
+                       idx],
+                q);
+    }
+
     __global__ void cipher_div_by_i_kernel(Data64* in1, Data64* out,
                                            Data64* ntt_table,
                                            Modulus64* modulus, int n_power)

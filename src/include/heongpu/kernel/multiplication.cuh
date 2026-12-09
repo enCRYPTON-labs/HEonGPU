@@ -93,6 +93,15 @@ namespace heongpu
                                                 Data64* out, Modulus64* modulus,
                                                 double two_pow_64, int n_power);
 
+    // output = cipher * plain + addend for the first gridDim.y limbs of both
+    // components (cipher_count and addend_count limbs per component; output
+    // may be addend).
+    __global__ void
+    cipherplain_multiply_add_kernel(const Data64* cipher, const Data64* plain,
+                                    const Data64* addend, Data64* output,
+                                    Modulus64* modulus, int cipher_count,
+                                    int addend_count, int n_power);
+
     __global__ void cipher_div_by_i_kernel(Data64* in1, Data64* out,
                                            Data64* ntt_table,
                                            Modulus64* modulus, int n_power);

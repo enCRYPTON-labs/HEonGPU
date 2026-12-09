@@ -2337,6 +2337,12 @@ namespace heongpu
 
         ///////////////////////////////////////////////////
 
+        // input at the lower level level (on the device), copied in one
+        // pass; the result of mod_drop repeated until that level.
+        __host__ Ciphertext<Scheme::CKKS>
+        dropped_copy(const Ciphertext<Scheme::CKKS>& input, int level,
+                     cudaStream_t stream);
+
         __host__ void mod_drop_ckks_leveled(Ciphertext<Scheme::CKKS>& input1,
                                             Ciphertext<Scheme::CKKS>& output,
                                             const cudaStream_t stream);

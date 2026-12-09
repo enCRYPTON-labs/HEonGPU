@@ -42,6 +42,9 @@ namespace heongpu
                          const Data64* ntt_table, Modulus64* modulus, int count,
                          int n_power, cudaStream_t stream);
 
+    // Sets every element of output to value.
+    __global__ void fill_complex_kernel(Complex64* output, Complex64 value);
+
     __global__ void double_to_complex_kernel(double* input, Complex64* output);
 
     __global__ void complex_to_double_kernel(Complex64* input, double* output);

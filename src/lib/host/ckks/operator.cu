@@ -1446,6 +1446,49 @@ namespace heongpu
         output.memory_set(std::move(output_memory));
     }
 
+    __host__ Ciphertext<Scheme::CKKS> HEOperator<Scheme::CKKS>::dropped_copy(
+        const Ciphertext<Scheme::CKKS>& input, int level, cudaStream_t stream)
+    {
+        if (!input.is_on_device())
+        {
+            Ciphertext<Scheme::CKKS> device_input = input;
+            device_input.store_in_device(stream);
+            return dropped_copy(device_input, level, stream);
+        }
+
+        const int count = context_->Q_size - input.depth_;
+        const int dropped_count = level + 1;
+        if (dropped_count > count || input.relinearization_required_)
+        {
+            throw std::logic_error("dropped_copy needs a lower level and a "
+                                   "two-component ciphertext");
+        }
+
+        DeviceVector<Data64> output_memory(2 * context_->n * dropped_count,
+                                           stream);
+        global_memory_replace_offset_kernel<<<
+            dim3((context_->n >> 8), dropped_count, 2), 256, 0, stream>>>(
+            const_cast<Data64*>(input.device_locations_.data()),
+            output_memory.data(), count, context_->n_power);
+        HEONGPU_CUDA_CHECK(cudaGetLastError());
+
+        Ciphertext<Scheme::CKKS> output;
+        output.scheme_ = input.scheme_;
+        output.context_id_ = input.context_id_;
+        output.ring_size_ = input.ring_size_;
+        output.coeff_modulus_count_ = input.coeff_modulus_count_;
+        output.cipher_size_ = input.cipher_size_;
+        output.depth_ = context_->Q_size - dropped_count;
+        output.in_ntt_domain_ = input.in_ntt_domain_;
+        output.scale_ = input.scale_;
+        output.encoding_ = input.encoding_;
+        output.rescale_required_ = input.rescale_required_;
+        output.relinearization_required_ = false;
+        output.ciphertext_generated_ = true;
+        output.memory_set(std::move(output_memory));
+        return output;
+    }
+
     __host__ void HEOperator<Scheme::CKKS>::mod_drop_ckks_plaintext(
         Plaintext<Scheme::CKKS>& input1, Plaintext<Scheme::CKKS>& output,
         const cudaStream_t stream)
@@ -2155,16 +2198,10 @@ namespace heongpu
         Complex64 input, Data64* output, const double scale,
         cudaStream_t stream)
     {
-        // std::vector<Complex64> in = {input};
-        std::vector<Complex64> in;
-        for (int i = 0; i < slot_count_; i++)
-        {
-            in.push_back(input);
-        }
         DeviceVector<Complex64> message_gpu(slot_count_, stream);
-        HEONGPU_CUDA_CHECK(cudaMemcpyAsync(message_gpu.data(), in.data(),
-                                           in.size() * sizeof(Complex64),
-                                           cudaMemcpyHostToDevice, stream));
+        fill_complex_kernel<<<(slot_count_ >> 8), 256, 0, stream>>>(
+            message_gpu.data(), input);
+        HEONGPU_CUDA_CHECK(cudaGetLastError());
 
         double fix = scale / static_cast<double>(slot_count_);
 
@@ -3009,26 +3046,17 @@ namespace heongpu
 
         int x = cipher[a].level();
         int y = cipher[b].level();
-        if (x != y)
+        if (x < y)
         {
-            Ciphertext<Scheme::CKKS> tmp = cipher[a];
-            Ciphertext<Scheme::CKKS> tmp1 = cipher[b];
-
-            if (x < y)
-            {
-                for (int i = x; i < y; i++)
-                {
-                    mod_drop_inplace(tmp1, options);
-                }
-            }
-            else
-            {
-                for (int i = y; i < x; i++)
-                {
-                    mod_drop_inplace(tmp, options);
-                }
-            }
-            multiply(tmp, tmp1, cipher[power], options);
+            Ciphertext<Scheme::CKKS> tmp1 =
+                dropped_copy(cipher[b], x, options.stream_);
+            multiply(cipher[a], tmp1, cipher[power], options);
+        }
+        else if (x > y)
+        {
+            Ciphertext<Scheme::CKKS> tmp =
+                dropped_copy(cipher[a], y, options.stream_);
+            multiply(tmp, cipher[b], cipher[power], options);
         }
         else
         {
@@ -3053,11 +3081,11 @@ namespace heongpu
                 // T_c has a level more than the product. Multiplying it by 1
                 // at the scale that a rescale turns into the scale of the
                 // product makes both scales equal, which mod_drop does not.
-                Ciphertext<Scheme::CKKS> tc = cipher[c];
-                while (tc.level() > cipher[power].level() + 1)
-                {
-                    mod_drop_inplace(tc, options);
-                }
+                Ciphertext<Scheme::CKKS> tc =
+                    (cipher[c].level() > cipher[power].level() + 1)
+                        ? dropped_copy(cipher[c], cipher[power].level() + 1,
+                                       options.stream_)
+                        : cipher[c];
                 if (tc.level() == cipher[power].level() + 1)
                 {
                     double qi = static_cast<double>(
@@ -3069,9 +3097,10 @@ namespace heongpu
                     rescale_inplace(scaled, options);
                     tc = std::move(scaled);
                 }
-                while (cipher[power].level() > tc.level())
+                if (cipher[power].level() > tc.level())
                 {
-                    mod_drop_inplace(cipher[power], options);
+                    cipher[power] = dropped_copy(cipher[power], tc.level(),
+                                                 options.stream_);
                 }
                 sub_inplace(cipher[power], tc, options);
             }
@@ -3112,54 +3141,51 @@ namespace heongpu
 
         add_plain_complex(result, pol.coeffs_[0], result, options);
 
+        // result += x^i * c_i at the lower of the two levels, without
+        // copying x^i.
         for (int i = 1; i <= pol.degree(); i++)
         {
-            Ciphertext<Scheme::CKKS> xi_term = powered_ciphers[i];
+            const Ciphertext<Scheme::CKKS>* xi = &powered_ciphers[i];
+            Ciphertext<Scheme::CKKS> device_xi;
+            if (!xi->is_on_device())
+            {
+                device_xi = *xi;
+                device_xi.store_in_device(options.stream_);
+                xi = &device_xi;
+            }
+            const Ciphertext<Scheme::CKKS>& xi_term = *xi;
 
             DeviceVector<Data64> encoded_coeff_i(
                 context_->Q_size << context_->n_power, options.stream_);
             quick_ckks_encoder_constant_complex(
                 pol.coeffs_[i], encoded_coeff_i.data(),
                 target_scale / xi_term.scale_, options.stream_);
+
+            const int xi_count = context_->Q_size - xi_term.depth_;
+            const int result_count = context_->Q_size - result.depth_;
+            const int count = std::min(xi_count, result_count);
+            DeviceVector<Data64> output_memory;
+            Data64* output = result.data();
+            if (count < result_count)
+            {
+                output_memory = DeviceVector<Data64>(2 * context_->n * count,
+                                                     options.stream_);
+                output = output_memory.data();
+            }
+            cipherplain_multiply_add_kernel<<<
+                dim3((context_->n >> 8), count, 2), 256, 0, options.stream_>>>(
+                xi_term.device_locations_.data(), encoded_coeff_i.data(),
+                result.data(), output, context_->modulus_->data(), xi_count,
+                result_count, context_->n_power);
             HEONGPU_CUDA_CHECK(cudaGetLastError());
 
-            int current_decomp_count = context_->Q_size - xi_term.depth_;
-            cipherplain_multiplication_kernel<<<dim3((context_->n >> 8),
-                                                     current_decomp_count, 2),
-                                                256, 0, options.stream_>>>(
-                xi_term.data(), encoded_coeff_i.data(), xi_term.data(),
-                context_->modulus_->data(), context_->n_power);
-            xi_term.scale_ = target_scale;
-            HEONGPU_CUDA_CHECK(cudaGetLastError());
-
-            int a = result.level();
-            int b = xi_term.level();
-
-            if (a != b)
+            if (count < result_count)
             {
-                Ciphertext<Scheme::CKKS> tmp = xi_term;
-                Ciphertext<Scheme::CKKS> tmp1 = result;
-
-                if (a < b)
-                {
-                    for (int j = a; j < b; j++)
-                    {
-                        mod_drop_inplace(tmp, options);
-                    }
-                }
-                else
-                {
-                    for (int j = b; j < a; j++)
-                    {
-                        mod_drop_inplace(tmp1, options);
-                    }
-                }
-                add(tmp, tmp1, result, options);
+                result.memory_set(std::move(output_memory));
+                result.depth_ = context_->Q_size - count;
             }
-            else
-            {
-                add_inplace(result, xi_term, options);
-            }
+            result.rescale_required_ =
+                result.rescale_required_ || xi_term.rescale_required_;
         }
 
         return result;
@@ -3232,25 +3258,17 @@ namespace heongpu
 
         int q_level = result_q.level();
         int power_level = powered_ciphers[next_power].level();
-        if (q_level != power_level)
+        if (q_level < power_level)
         {
-            Ciphertext<Scheme::CKKS> tmp = powered_ciphers[next_power];
-            Ciphertext<Scheme::CKKS> tmp1 = result_q;
-            if (q_level < power_level)
-            {
-                for (int j = q_level; j < power_level; j++)
-                {
-                    mod_drop_inplace(tmp, options);
-                }
-            }
-            else
-            {
-                for (int j = power_level; j < q_level; j++)
-                {
-                    mod_drop_inplace(tmp1, options);
-                }
-            }
-            multiply(tmp1, tmp, result_q, options);
+            Ciphertext<Scheme::CKKS> tmp = dropped_copy(
+                powered_ciphers[next_power], q_level, options.stream_);
+            multiply(result_q, tmp, result_q, options);
+        }
+        else if (q_level > power_level)
+        {
+            Ciphertext<Scheme::CKKS> tmp1 =
+                dropped_copy(result_q, power_level, options.stream_);
+            multiply(tmp1, powered_ciphers[next_power], result_q, options);
         }
         else
         {
@@ -3266,26 +3284,17 @@ namespace heongpu
 
         int a = result_q.level();
         int b = result_r.level();
-        if (a != b)
+        if (a < b)
         {
-            Ciphertext<Scheme::CKKS> tmp = result_q;
-            Ciphertext<Scheme::CKKS> tmp1 = result_r;
-
-            if (a < b)
-            {
-                for (int j = a; j < b; j++)
-                {
-                    mod_drop_inplace(tmp1, options);
-                }
-            }
-            else
-            {
-                for (int j = b; j < a; j++)
-                {
-                    mod_drop_inplace(tmp, options);
-                }
-            }
-            add(tmp, tmp1, result_q, options);
+            Ciphertext<Scheme::CKKS> tmp1 =
+                dropped_copy(result_r, a, options.stream_);
+            add(result_q, tmp1, result_q, options);
+        }
+        else if (a > b)
+        {
+            Ciphertext<Scheme::CKKS> tmp =
+                dropped_copy(result_q, b, options.stream_);
+            add(tmp, result_r, result_q, options);
         }
         else
         {
