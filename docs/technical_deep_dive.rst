@@ -63,3 +63,26 @@ A high-level homomorphic operation, such as a BFV ciphertext multiplication, is 
 5.  **Relinearization Kernels**: The relinearization process itself is a complex operation involving key-switching, which is further decomposed into its own sequence of base conversions, NTTs, and other arithmetic kernels.
 
 This modular decomposition allows the library to achieve massive parallelism and apply specific optimizations at every stage of the computation.
+
+Kernel Fusion
+-------------
+
+HEonGPU runs the NTT inside its own kernels with the device API of GPU-NTT, so that element-wise and per-coefficient work happens while the coefficients are in shared memory, without a separate kernel that reads and writes them in global memory. For the ring sizes of HEonGPU (:math:`2^{12}` to :math:`2^{16}`) an NTT and an INTT take two stage kernels each. The first forward and the last inverse stage keep the same coefficients in each thread, and so do the last forward and the first inverse stage, which lets one kernel end a transform and start the next one.
+
+* **Key switching** (relinearization, rotation, conjugation and key switching of BFV and CKKS) runs as:
+
+  #. *ModUp in the first NTT stage*: each digit limb is lifted, or base-converted, to its prime while the first NTT stage loads it, so the decomposed digits are never written in coefficient form.
+  #. *Key products in the last NTT stage*: one kernel ends the NTT of the digits of a prime and accumulates their products with the key, so the digits in the NTT domain are never written; BFV also starts the INTT there.
+  #. *ModDown*: CKKS divides by the P primes in the NTT domain. Only the P limbs are transformed back; the rounding term of each Q limb is computed from them and transformed in the first NTT stage, and the division, the addition of :math:`c_0` and the automorphism of a rotation happen in the last NTT stage. ModDown is affine in each Q limb, so this gives the same result as dividing in coefficient form. BFV divides in the last INTT stage.
+
+* **Rescaling** uses the same ModDown with the last prime of the ciphertext.
+* **BFV ciphertext multiplication** (BEHZ) extends both inputs to the Q and Bsk bases and multiplies them in the NTT domain: the Bsk limbs are converted from the Q limbs before the first NTT stage, one kernel per limb ends the NTT of the four input polynomials, forms the three components of the tensor product and starts their INTT, and the last INTT stage begins the scaling by :math:`t/Q`. The base conversions run several output limbs per thread with products by precomputed Shoup constants, without per-thread arrays.
+* **BFV plaintext multiplication** lifts the plaintext to the ciphertext moduli in the first NTT stage and multiplies in the kernel that ends the forward and starts the inverse NTT.
+* **CKKS encoding** rounds the slots after the special IFFT and reduces them to each prime in the first NTT stage.
+* **Public-key encryption** multiplies :math:`u` by the public key in the last NTT stage of :math:`u`. CKKS then divides by P with the NTT-domain ModDown and adds the plaintext there; BFV starts the INTT in the same kernel and adds the error and the scaled plaintext in the last INTT stage, with the ModDown of key switching.
+* **BFV decryption** multiplies by the secret key between the forward and the inverse NTT of :math:`c_1`. The last INTT stage adds :math:`c_0` and sums the scaled limbs mod :math:`t` and mod :math:`\gamma` over groups of primes; a small kernel adds the groups.
+* **CKKS decoding** composes the CRT value of each coefficient in shared memory, one thread per coefficient.
+
+Hoisted rotations keep the digits in the NTT domain, since all rotations share them.
+
+The fused kernels give the same results as the separate kernels, bit for bit. Their gain depends on the L2 cache: the data of a ciphertext with :math:`N = 2^{16}` and 30 primes (about 30 MB) fits in the 72 MB L2 cache of an RTX 4090, so the passes that fusion removes mostly hit L2. Fusion helps most where the data exceeds the L2 cache, such as the decomposition and the keys of key switching, and for small ring sizes, where the number of kernel launches dominates.
