@@ -33,6 +33,7 @@
 #include <heongpu/host/bgv/encryptor.cuh>
 #include <heongpu/host/bgv/decryptor.cuh>
 #include <heongpu/host/bgv/operator.cuh>
+#include <heongpu/host/bgv/mpcmanager.cuh>
 #include <heongpu/host/bgv/parameters.cuh>
 #include <heongpu/host/bgv/session.cuh>
 

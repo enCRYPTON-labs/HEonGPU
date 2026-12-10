@@ -4,7 +4,7 @@ HEonGPU now supports Multiparty Computation (MPC) protocols through its implemen
 
 ## MPC Supported Features
 
-- Supports both the `BFV` and `CKKS` homomorphic encryption schemes.
+- Supports the `BFV`, `BGV` and `CKKS` homomorphic encryption schemes. For BGV the errors of the shares are multiples of the plaintext modulus, and the collective bootstrapping brings a ciphertext of any level back to the top level with its correction factor.
 - Uses hybrid key switching, with any number of P primes.
 
 <div align="center">
@@ -58,8 +58,10 @@ To enable MPC in your project, follow these steps:
    Use the decryption APIs to securely retrieve plaintext outputs from the server's results.
 
 For a practical demonstration, refer to the [1_multiparty_computation_bfv.cpp](1_multiparty_computation_bfv.cpp),[2_multiparty_computation_ckks.cpp](2_multiparty_computation_ckks.cpp),
-[3_mpc_collective_bootstrapping_bfv.cpp](3_mpc_collective_bootstrapping_bfv.cpp) and
+[3_mpc_collective_bootstrapping_bfv.cpp](3_mpc_collective_bootstrapping_bfv.cpp),
 [4_mpc_collective_bootstrapping_ckks.cpp](4_mpc_collective_bootstrapping_ckks.cpp),
+[5_multiparty_computation_bgv.cpp](5_multiparty_computation_bgv.cpp) and
+[6_mpc_collective_bootstrapping_bgv.cpp](6_mpc_collective_bootstrapping_bgv.cpp)
 files in the repository. This examples showcase a complete workflow for using HEonGPU's MPC capabilities, including key generation, encryption, computation, decryption and collective bootstrapping. 
 
 ## Upcoming Feature:

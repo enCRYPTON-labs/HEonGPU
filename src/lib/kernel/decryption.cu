@@ -909,7 +909,8 @@ namespace heongpu
             });
     }
 
-    // ct0 + ct1 * s (NTT form) of limb z and its first INTT stage.
+    // ct0 + ct1 * s (NTT form) of limb z, or ct0 alone without secret_key,
+    // and its first INTT stage.
     template <int LogN>
     __global__ void decryption_phase_intt_first_kernel(
         const Data64* ct, const Data64* secret_key, Data64* output,
@@ -928,10 +929,16 @@ namespace heongpu
         for (int e = 0; e < gpuntt::ThreadEntries::count; e++)
         {
             const int j = NTT::coefficient(entries, e);
-            const Data64 product =
-                OPERATOR_GPU_64::mult(ct1[poly + j], secret_key[poly + j], q);
-            shared_memory[entries.position[e]] =
-                OPERATOR_GPU_64::add(ct[poly + j], product, q);
+            Data64 value = ct[poly + j];
+            if (secret_key)
+            {
+                value = OPERATOR_GPU_64::add(
+                    value,
+                    OPERATOR_GPU_64::mult(ct1[poly + j], secret_key[poly + j],
+                                          q),
+                    q);
+            }
+            shared_memory[entries.position[e]] = value;
         }
         Stage().execute(shared_memory, intt_table + poly, q);
         NTT::template store<Stage>(shared_memory, output + poly);

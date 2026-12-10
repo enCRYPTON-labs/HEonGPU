@@ -42,7 +42,8 @@ namespace heongpu
      * key (NTT form) to plain (n values modulo t): the centered
      * [ct0 + ct1 * s]_{Q_l} modulo t, times factor_inverse. Mi_inv
      * ((Q_l/q_i)^-1 mod q_i), Mi_mod_t ((Q_l/q_i) mod t) and Q_mod_t are
-     * those of the level. temp holds count + 2 x count polynomials.
+     * those of the level. Without secret_key, ct holds ct0 + ct1 * s (count
+     * limbs). temp holds count + 2 x count polynomials.
      */
     void decryption_modt_ntt(const Data64* ct, const Data64* secret_key,
                              Data64* plain, Data64* temp,

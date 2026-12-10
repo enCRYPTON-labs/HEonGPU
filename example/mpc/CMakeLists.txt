@@ -11,6 +11,8 @@ set(EXECUTABLES
     2_multiparty_computation_ckks 2_multiparty_computation_ckks.cpp
     3_mpc_collective_bootstrapping_bfv 3_mpc_collective_bootstrapping_bfv.cpp
     4_mpc_collective_bootstrapping_ckks 4_mpc_collective_bootstrapping_ckks.cpp
+    5_multiparty_computation_bgv 5_multiparty_computation_bgv.cpp
+    6_mpc_collective_bootstrapping_bgv 6_mpc_collective_bootstrapping_bgv.cpp
 )
 
 function(add_example exe source)

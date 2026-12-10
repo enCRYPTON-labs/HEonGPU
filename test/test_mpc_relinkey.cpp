@@ -218,3 +218,61 @@ TEST(MpcRelinkey, BfvCollectiveKeyRelinearizesProducts)
 
     ASSERT_EQ(result, expected);
 }
+
+TEST(MpcRelinkey, BgvCollectiveKeyRelinearizesProducts)
+{
+    constexpr heongpu::Scheme S = heongpu::Scheme::BGV;
+    heongpu::HEParams<S> params;
+    params.poly_modulus_degree = 8192;
+    params.coeff_modulus_bit_sizes = {43, 43, 44, 44};
+    params.special_modulus_bit_sizes = {44};
+    params.plain_modulus = 1032193;
+    heongpu::HEContext<S> context = params.make_context();
+    context->generate();
+    const uint64_t t = params.plain_modulus;
+    const int slot_count = params.poly_modulus_degree;
+
+    Parties<S> parties;
+    for (int i = 0; i < ::parties; i++)
+    {
+        heongpu::HEKeyGenerator<S> keygen(context);
+        parties.secret_keys.push_back(
+            std::make_unique<heongpu::Secretkey<S>>(context));
+        keygen.generate_secret_key(*parties.secret_keys[i]);
+        parties.managers.push_back(
+            std::make_unique<heongpu::HEMultiPartyManager<S>>(context));
+    }
+
+    heongpu::Publickey<S> public_key(context);
+    heongpu::Relinkey<S> relin_key(context);
+    collective_keys(context, parties, public_key, relin_key);
+
+    std::vector<uint64_t> x(slot_count), y(slot_count), expected(slot_count);
+    for (int i = 0; i < slot_count; i++)
+    {
+        x[i] = (uint64_t(i) * 7919) % t;
+        y[i] = (uint64_t(i) * 104729 + 3) % t;
+        expected[i] = (x[i] * y[i]) % t;
+    }
+
+    heongpu::HEEncoder<S> encoder(context);
+    heongpu::HEEncryptor<S> encryptor(context, public_key);
+    heongpu::Plaintext<S> plaintext_x(context), plaintext_y(context);
+    encoder.encode(plaintext_x, x);
+    encoder.encode(plaintext_y, y);
+    heongpu::Ciphertext<S> ciphertext_x(context), ciphertext_y(context);
+    encryptor.encrypt(ciphertext_x, plaintext_x);
+    encryptor.encrypt(ciphertext_y, plaintext_y);
+
+    heongpu::HEArithmeticOperator<S> operators(context, encoder);
+    heongpu::Ciphertext<S> product(context);
+    operators.multiply(ciphertext_x, ciphertext_y, product);
+    operators.relinearize_inplace(product, relin_key);
+
+    heongpu::Plaintext<S> plaintext(context);
+    decrypt(context, parties, product, plaintext);
+    std::vector<uint64_t> result;
+    encoder.decode(result, plaintext);
+
+    ASSERT_EQ(result, expected);
+}

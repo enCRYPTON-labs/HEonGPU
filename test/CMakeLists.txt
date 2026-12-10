@@ -42,6 +42,7 @@ set(EXECUTABLES
     bgv_parameters_testcases test_bgv_parameters.cpp
     bgv_session_testcases test_bgv_session.cpp
     bgv_logic_testcases test_bgv_logic.cpp
+    bgv_mpc_testcases test_bgv_mpc.cpp
 
     ckks_addition_testcases test_ckks_addition.cpp
     ckks_encoding_testcases test_ckks_encoding.cpp
