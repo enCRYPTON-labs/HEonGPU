@@ -30,6 +30,16 @@ namespace heongpu
         int coeff_modulus_count, double two_pow_64, double scale, int n_power);
 
     /**
+     * @brief The BGV plaintext m * factor (m modulo t, coefficient form) to
+     * count limbs in the NTT domain, lifted to the centered values in
+     * (-t/2, t/2].
+     */
+    void plain_lift_ntt(const Data64* message, Data64 factor, Data64* output,
+                        const Data64* ntt_table, Modulus64* modulus,
+                        Modulus64 plain_modulus, int count, int n_power,
+                        cudaStream_t stream);
+
+    /**
      * @brief CKKS encoding of message (N/2 slots after the special IFFT) to
      * count limbs in the NTT domain.
      */

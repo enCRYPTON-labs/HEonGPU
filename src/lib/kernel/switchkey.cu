@@ -925,13 +925,14 @@ namespace heongpu
     // input_i * V_i plus this term (see the divide kernel); a given error
     // (coefficient form, layout of the input) adds error_i * V_i. With
     // OnePrime the term is t_i = [x + half]_{q_i} - half_mod_i - error_i and
-    // the divide kernel computes (input_i - t_i) * inverse_i instead.
+    // the divide kernel computes (input_i - t_i) * inverse_i instead. With
+    // term_scale != 0 the term is multiplied by term_scale (BGV).
     template <int LogN, bool OnePrime>
     __global__ void divide_round_lastq_ntt_convert_kernel(
         const Data64* rounded, const Data64* error, Data64* output,
         const Data64* ntt_table, Modulus64* modulus, const Data64* half_mod,
         const Data64* inverse, int dropped_count, int location_step, int count,
-        int stride, bool limb_major)
+        int stride, bool limb_major, Data64 term_scale)
     {
         using NTT = FusedNTT<LogN>;
         using Stage = typename NTT::ForwardFirst;
@@ -983,6 +984,10 @@ namespace heongpu
                     value = OPERATOR_GPU_64::add(
                         OPERATOR_GPU_64::mult(error_poly[j], v, q), value, q);
                 }
+            }
+            if (term_scale != 0)
+            {
+                value = OPERATOR_GPU_64::mult(value, term_scale, q);
             }
             shared_memory[entries.position[e]] = value;
         }
@@ -1427,7 +1432,8 @@ namespace heongpu
         const Data64* n_inverse, const Data64* half, const Data64* half_mod,
         const Data64* inverse, int dropped_first, int dropped_count,
         int location_step, int count, int stride, int ct_components,
-        int galois_elt_inverse, int n_power, cudaStream_t stream)
+        int galois_elt_inverse, int n_power, cudaStream_t stream,
+        Data64 plain_modulus)
     {
         if (dropped_count < 1 || dropped_count > kMaxDroppedPrimes)
         {
@@ -1472,7 +1478,8 @@ namespace heongpu
                         divide_round_lastq_ntt_convert_kernel<LogN, OnePrime>,
                         2 * count, stream, dropped, error, converted, ntt_table,
                         modulus, half_mod, inverse, dropped_count,
-                        location_step, count, stride, ct2 != nullptr);
+                        location_step, count, stride, ct2 != nullptr,
+                        plain_modulus);
                     HEONGPU_CUDA_CHECK(cudaGetLastError());
 
                     if (galois_elt_inverse != 0)

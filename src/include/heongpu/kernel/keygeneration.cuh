@@ -37,6 +37,14 @@ namespace heongpu
                                           Data64* pkout, Modulus64* modulus,
                                           int n_power, bool first);
 
+    // Multiplies the error polynomials (block y: limb of rns_mod_count, block
+    // z: polynomial) by the plaintext modulus t < every prime, for the keys
+    // of BGV.
+    __global__ void error_plain_modulus_kernel(Data64* error,
+                                               Modulus64* modulus,
+                                               Data64 plain_modulus,
+                                               int n_power, int rns_mod_count);
+
     // Relinearization Key Generation
 
     __global__ void multi_party_relinkey_piece_stage_II_kernel(

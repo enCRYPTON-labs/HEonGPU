@@ -585,6 +585,50 @@ namespace heongpu
             prime_inverse_mod_t_device_ =
                 std::make_shared<DeviceVector<Data64>>(prime_inverse_mod_t_);
 
+            std::vector<Data64> n_t_inverse;
+            for (int i = 0; i < Q_prime_size; i++)
+            {
+                Data64 t_inverse = OPERATOR64::modinv(
+                    plain_mod.value % prime_vector_[i].value, prime_vector_[i]);
+                n_t_inverse.push_back(OPERATOR64::mult(
+                    Qprime_n_inverse[i], t_inverse, prime_vector_[i]));
+            }
+
+            n_t_inverse_ = std::make_shared<DeviceVector<Data64>>(n_t_inverse);
+
+            std::vector<Data64> Mi_mod_t;
+            Q_mod_t_.clear();
+            level_bit_count_.clear();
+            for (int depth = 0; depth < Q_size; depth++)
+            {
+                int count = Q_size - depth;
+                Data64 Q_mod_t = 1;
+                for (int i = 0; i < count; i++)
+                {
+                    Data64 Mi_t = 1;
+                    for (int j = 0; j < count; j++)
+                    {
+                        if (j != i)
+                        {
+                            Mi_t = OPERATOR64::mult(
+                                Mi_t, prime_vector_[j].value % plain_mod.value,
+                                plain_mod);
+                        }
+                    }
+                    Mi_mod_t.push_back(Mi_t);
+                    Q_mod_t = OPERATOR64::mult(
+                        Q_mod_t, prime_vector_[i].value % plain_mod.value,
+                        plain_mod);
+                }
+                Q_mod_t_.push_back(Q_mod_t);
+
+                std::vector<Data64> M = calculate_M(prime_vector_, count);
+                level_bit_count_.push_back(
+                    calculate_big_integer_bit_count(M.data(), M.size()));
+            }
+
+            Mi_mod_t_ = std::make_shared<DeviceVector<Data64>>(Mi_mod_t);
+
             // Key switching parameters for all levels
             KeySwitchParameterGenerator pool_bgv(n, base_q, P_size, scheme_);
 

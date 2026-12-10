@@ -209,7 +209,15 @@ set_target_properties(heongpu_host_bfv PROPERTIES
 )
 
 set(HEONGPU_HOST_BGV_SOURCES
+    lib/host/bgv/ciphertext.cu
     lib/host/bgv/context.cu
+    lib/host/bgv/decryptor.cu
+    lib/host/bgv/encoder.cu
+    lib/host/bgv/encryptor.cu
+    lib/host/bgv/keygenerator.cu
+    lib/host/bgv/plaintext.cu
+    lib/host/bgv/publickey.cu
+    lib/host/bgv/secretkey.cu
 )
 
 add_library(heongpu_host_bgv OBJECT ${HEONGPU_HOST_BGV_SOURCES})

@@ -78,6 +78,21 @@ namespace heongpu
         public_key[idx + (block_y << n_power) + (rns_mod_count << n_power)] = a;
     }
 
+    __global__ void error_plain_modulus_kernel(Data64* error,
+                                               Modulus64* modulus,
+                                               Data64 plain_modulus,
+                                               int n_power, int rns_mod_count)
+    {
+        int idx = blockIdx.x * blockDim.x + threadIdx.x; // Ring Sizes
+        int block_y = blockIdx.y; // rns_mod_count
+        int block_z = blockIdx.z; // polynomial
+
+        size_t location =
+            idx + ((size_t(block_z) * rns_mod_count + block_y) << n_power);
+        error[location] = OPERATOR_GPU_64::mult(error[location], plain_modulus,
+                                                modulus[block_y]);
+    }
+
     __global__ void threshold_pk_addition(Data64* pk1, Data64* pk2,
                                           Data64* pkout, Modulus64* modulus,
                                           int n_power, bool first)

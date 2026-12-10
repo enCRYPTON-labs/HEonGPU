@@ -28,6 +28,30 @@ namespace heongpu
                          Data64 mulq_inv_gamma, Data64 inv_gamma, int count,
                          bool in_ntt_domain, int n_power, cudaStream_t stream);
 
+    /**
+     * @brief ct0 + ct1 * s (ct: 2 x count limbs, NTT form; secret key in NTT
+     * form) in coefficient form, to phase (count limbs).
+     */
+    void decryption_phase_intt(const Data64* ct, const Data64* secret_key,
+                               Data64* phase, const Data64* intt_table,
+                               Modulus64* modulus, const Data64* n_inverse,
+                               int count, int n_power, cudaStream_t stream);
+
+    /**
+     * @brief BGV decryption of ct (2 x count limbs, NTT form) with the secret
+     * key (NTT form) to plain (n values modulo t): the centered
+     * [ct0 + ct1 * s]_{Q_l} modulo t, times factor_inverse. Mi_inv
+     * ((Q_l/q_i)^-1 mod q_i), Mi_mod_t ((Q_l/q_i) mod t) and Q_mod_t are
+     * those of the level. temp holds count + 2 x count polynomials.
+     */
+    void decryption_modt_ntt(const Data64* ct, const Data64* secret_key,
+                             Data64* plain, Data64* temp,
+                             const Data64* intt_table, Modulus64* modulus,
+                             const Data64* n_inverse, const Data64* Mi_inv,
+                             const Data64* Mi_mod_t, Data64 Q_mod_t,
+                             Modulus64 plain_mod, Data64 factor_inverse,
+                             int count, int n_power, cudaStream_t stream);
+
     __global__ void sk_multiplication(Data64* ct1, Data64* sk, Data64* output,
                                       Modulus64* modulus, int n_power,
                                       int decomp_mod_count);

@@ -343,6 +343,64 @@ namespace heongpu
         NTT::template store<Stage>(shared_memory, output + (size_t(r) << LogN));
     }
 
+    // m * factor modulo t lifted to limb z, centered, followed by the first
+    // NTT stage.
+    template <int LogN>
+    __global__ void
+    plain_lift_ntt_first_kernel(const Data64* message, Data64 factor,
+                                Data64* output, const Data64* ntt_table,
+                                Modulus64* modulus, Modulus64 plain_modulus)
+    {
+        using NTT = FusedNTT<LogN>;
+        using Stage = typename NTT::ForwardFirst;
+        Data64* shared_memory = Stage::shared_memory();
+
+        const int r = blockIdx.z;
+        const Modulus64 q = modulus[r];
+        const Data64 t = plain_modulus.value;
+        const gpuntt::ThreadEntries entries = Stage().entries();
+#pragma unroll
+        for (int e = 0; e < gpuntt::ThreadEntries::count; e++)
+        {
+            const int j = NTT::coefficient(entries, e);
+            Data64 value = message[j];
+            if (factor != 1)
+            {
+                value = OPERATOR_GPU_64::mult(value, factor, plain_modulus);
+            }
+            if (value > (t >> 1))
+            {
+                value = q.value - (t - value);
+            }
+            shared_memory[entries.position[e]] = value;
+        }
+        Stage().execute(shared_memory, ntt_table + (size_t(r) << LogN), q);
+        NTT::template store<Stage>(shared_memory, output + (size_t(r) << LogN));
+    }
+
+    void plain_lift_ntt(const Data64* message, Data64 factor, Data64* output,
+                        const Data64* ntt_table, Modulus64* modulus,
+                        Modulus64 plain_modulus, int count, int n_power,
+                        cudaStream_t stream)
+    {
+        dispatch_ring_size(n_power,
+                           [&](auto log_n)
+                           {
+                               constexpr int LogN = decltype(log_n)::value;
+                               using NTT = FusedNTT<LogN>;
+                               launch_stage<typename NTT::ForwardFirst>(
+                                   plain_lift_ntt_first_kernel<LogN>, count,
+                                   stream, message, factor, output, ntt_table,
+                                   modulus, plain_modulus);
+                               HEONGPU_CUDA_CHECK(cudaGetLastError());
+
+                               launch_stage<typename NTT::ForwardLast>(
+                                   ntt_last_kernel<LogN>, count, stream, output,
+                                   ntt_table, modulus);
+                               HEONGPU_CUDA_CHECK(cudaGetLastError());
+                           });
+    }
+
     void encode_ckks_ntt(const Complex64* message, Data64* output,
                          const Data64* ntt_table, Modulus64* modulus, int count,
                          int n_power, cudaStream_t stream)

@@ -207,6 +207,11 @@ namespace heongpu
      * permuted by the automorphism of the inverse of galois_elt_inverse
      * modulo 2N. output may be ct unless the result is permuted. temp holds
      * 2 * (count + dropped_count) polynomials.
+     *
+     * With plain_modulus t != 0 it is the ModDown of BGV, whose result is
+     * t * ModDown(t^-1 * input + error): n_inverse then holds
+     * n^-1 * t^-1, and the subtracted multiple of the dropped primes is
+     * divisible by t, so that the message modulo t is kept.
      */
     void divide_round_lastq_ntt(
         const Data64* input, const Data64* error, const Data64* ct,
@@ -215,7 +220,8 @@ namespace heongpu
         const Data64* n_inverse, const Data64* half, const Data64* half_mod,
         const Data64* inverse, int dropped_first, int dropped_count,
         int location_step, int count, int stride, int ct_components,
-        int galois_elt_inverse, int n_power, cudaStream_t stream);
+        int galois_elt_inverse, int n_power, cudaStream_t stream,
+        Data64 plain_modulus = 0);
 
     /**
      * @brief divide_round_lastq_ntt without error and permutation, with ct

@@ -195,6 +195,18 @@ namespace heongpu
         std::vector<Data64> prime_inverse_mod_t_;
         std::shared_ptr<DeviceVector<Data64>> prime_inverse_mod_t_device_;
 
+        // n^-1 * t^-1 modulo every prime of Q and P: ModDown of BGV
+        // divides t^-1 * x by the dropped primes and multiplies by t.
+        std::shared_ptr<DeviceVector<Data64>> n_t_inverse_;
+
+        // Decryption modulo t, for every level as Mi_inv_: (Q_l / q_i) mod t
+        // and Q_l mod t.
+        std::shared_ptr<DeviceVector<Data64>> Mi_mod_t_;
+        std::vector<Data64> Q_mod_t_;
+
+        // Bit count of Q_l, for every depth.
+        std::vector<int> level_bit_count_;
+
         // Key switching parameters, for every level
         std::shared_ptr<std::vector<int>> d_leveled;
 
