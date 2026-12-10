@@ -1328,7 +1328,8 @@ namespace heongpu
         const Ciphertext<Scheme::CKKS>& input2,
         Ciphertext<Scheme::CKKS>& output,
         const Relinkey<Scheme::CKKS>& relin_key, bool rescale,
-        std::optional<double> double_angle, const ExecutionOptions& options)
+        std::optional<ProductDoubling> doubling,
+        const ExecutionOptions& options)
     {
         if (run_automatic(input1, input2, false, options,
                           [&](const Ciphertext<Scheme::CKKS>& first,
@@ -1336,7 +1337,7 @@ namespace heongpu
                           {
                               multiply_relinearize_operation(
                                   first, second, output, relin_key, rescale,
-                                  double_angle, options);
+                                  doubling, options);
                           }))
         {
             return;
@@ -1385,7 +1386,7 @@ namespace heongpu
                                 const auto encoding = input1_.encoding_;
                                 multiply_relinearize_ckks(
                                     input1_, input2_, output_, relin_key,
-                                    rescale, double_angle, options.stream_);
+                                    rescale, doubling, options.stream_);
 
                                 output_.scheme_ = context_->scheme_;
                                 output_.context_id_ = context_->context_id_;
@@ -1410,7 +1411,7 @@ namespace heongpu
         Ciphertext<Scheme::CKKS>& input1, Ciphertext<Scheme::CKKS>& input2,
         Ciphertext<Scheme::CKKS>& output,
         const Relinkey<Scheme::CKKS>& relin_key, bool rescale,
-        std::optional<double> double_angle, const cudaStream_t stream)
+        std::optional<ProductDoubling> doubling, const cudaStream_t stream)
     {
         if (input1.depth_ != input2.depth_)
         {
@@ -1472,15 +1473,24 @@ namespace heongpu
         const int output_count = current_decomp_count - (rescale ? 1 : 0);
         DeviceVector<Data64> output_memory(2 * context_->n * output_count,
                                            stream);
-        double scale = input1.scale_ * input2.scale_;
+        const double product_scale = input1.scale_ * input2.scale_;
+        const double scale =
+            rescale ? product_scale /
+                          static_cast<double>(
+                              context_->prime_vector_[current_decomp_count - 1]
+                                  .value)
+                    : product_scale;
         if (rescale)
         {
-            // The double-angle constant at the scale of the product.
+            // The constant at the scale of the doubled result.
             std::optional<DeviceVector<Data64>> constant;
-            if (double_angle)
+            if (doubling && doubling->constant != 0.0)
             {
                 constant.emplace(
-                    rounded_rns(*double_angle * scale, current_decomp_count),
+                    doubling->after_rescale
+                        ? rounded_rns(doubling->constant * scale, output_count)
+                        : rounded_rns(doubling->constant * product_scale,
+                                      current_decomp_count),
                     stream);
             }
             const int location = rescale_table_location(depth);
@@ -1493,10 +1503,10 @@ namespace heongpu
                 context_->rescaled_half_->data() + depth,
                 context_->rescaled_half_mod_->data() + location,
                 context_->rescaled_last_q_modinv_->data() + location,
-                double_angle.has_value(), constant ? constant->data() : nullptr,
-                context_->Q_size, context_->P_size, context_->Q_prime_size,
-                current_decomp_count, current_rns_mod_count, context_->n_power,
-                stream);
+                doubling.has_value(), constant ? constant->data() : nullptr,
+                doubling && doubling->after_rescale, context_->Q_size,
+                context_->P_size, context_->Q_prime_size, current_decomp_count,
+                current_rns_mod_count, context_->n_power, stream);
         }
         else
         {
@@ -1511,11 +1521,6 @@ namespace heongpu
                 current_rns_mod_count, 2, 0, context_->n_power, stream);
         }
 
-        if (rescale)
-        {
-            scale /= static_cast<double>(
-                context_->prime_vector_[current_decomp_count - 1].value);
-        }
         output.memory_set(std::move(output_memory));
         output.scale_ = scale;
     }
@@ -3170,9 +3175,9 @@ namespace heongpu
         {
             sqrt2pi *= sqrt2pi;
             // 2 * x^2 - sqrt2pi, rescaled.
-            multiply_relinearize_operation(cipher_taylor, cipher_taylor,
-                                           cipher_taylor, relin_key, true,
-                                           -sqrt2pi, options);
+            multiply_relinearize_operation(
+                cipher_taylor, cipher_taylor, cipher_taylor, relin_key, true,
+                ProductDoubling{-sqrt2pi, false}, options);
         }
 
         cipher_taylor.scale_ = prev_scale;
@@ -3212,37 +3217,39 @@ namespace heongpu
         gen_power(cipher, a, type, relin_key, options);
         gen_power(cipher, b, type, relin_key, options);
 
+        // Chebyshev: T_a * T_b doubled after the rescaling, minus 1 for
+        // a = b (T_2a), minus T_c otherwise.
+        std::optional<ProductDoubling> doubling;
+        if (type == PolyType::chebyshev)
+        {
+            doubling = ProductDoubling{(c == 0) ? -1.0 : 0.0, true};
+        }
+
         int x = cipher[a].level();
         int y = cipher[b].level();
         if (x < y)
         {
             Ciphertext<Scheme::CKKS> tmp1 =
                 dropped_copy(cipher[b], x, options.stream_);
-            multiply_relinearize_rescale(cipher[a], tmp1, cipher[power],
-                                         relin_key, options);
+            multiply_relinearize_operation(cipher[a], tmp1, cipher[power],
+                                           relin_key, true, doubling, options);
         }
         else if (x > y)
         {
             Ciphertext<Scheme::CKKS> tmp =
                 dropped_copy(cipher[a], y, options.stream_);
-            multiply_relinearize_rescale(tmp, cipher[b], cipher[power],
-                                         relin_key, options);
+            multiply_relinearize_operation(tmp, cipher[b], cipher[power],
+                                           relin_key, true, doubling, options);
         }
         else
         {
-            multiply_relinearize_rescale(cipher[a], cipher[b], cipher[power],
-                                         relin_key, options);
+            multiply_relinearize_operation(cipher[a], cipher[b], cipher[power],
+                                           relin_key, true, doubling, options);
         }
 
         if (type == PolyType::chebyshev)
         {
-            add_inplace(cipher[power], cipher[power], options);
-            if (c == 0)
-            {
-                add_plain_complex(cipher[power], Complex64(-1.0, 0.0),
-                                  cipher[power], options);
-            }
-            else
+            if (c != 0)
             {
                 gen_power(cipher, c, type, relin_key, options);
 

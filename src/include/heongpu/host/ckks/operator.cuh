@@ -2313,16 +2313,24 @@ namespace heongpu
                                     Ciphertext<Scheme::CKKS>& output,
                                     const cudaStream_t stream);
 
-        // multiply_relinearize and multiply_relinearize_rescale. With
-        // double_angle (and rescale), the product r is replaced by
-        // 2 * r + double_angle before the rescaling.
+        // 2 * r + constant in place of the product r of
+        // multiply_relinearize_ckks, before the rescaling (the double-angle
+        // step of EvalMod) or after it (Chebyshev powers).
+        struct ProductDoubling
+        {
+            double constant = 0.0;
+            bool after_rescale = false;
+        };
+
+        // multiply_relinearize and multiply_relinearize_rescale, with the
+        // product doubled if doubling is given (rescale only).
         __host__ void
         multiply_relinearize_operation(const Ciphertext<Scheme::CKKS>& input1,
                                        const Ciphertext<Scheme::CKKS>& input2,
                                        Ciphertext<Scheme::CKKS>& output,
                                        const Relinkey<Scheme::CKKS>& relin_key,
                                        bool rescale,
-                                       std::optional<double> double_angle,
+                                       std::optional<ProductDoubling> doubling,
                                        const ExecutionOptions& options);
 
         // multiply_ckks and relinearize_external_product_inplace_ckks, then
@@ -2331,7 +2339,7 @@ namespace heongpu
             Ciphertext<Scheme::CKKS>& input1, Ciphertext<Scheme::CKKS>& input2,
             Ciphertext<Scheme::CKKS>& output,
             const Relinkey<Scheme::CKKS>& relin_key, bool rescale,
-            std::optional<double> double_angle, const cudaStream_t stream);
+            std::optional<ProductDoubling> doubling, const cudaStream_t stream);
 
         // [round(value)]_q for the first count primes.
         __host__ std::vector<Data64> rounded_rns(double value, int count) const;
