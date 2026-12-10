@@ -35,6 +35,8 @@ set(EXECUTABLES
     bgv_context_testcases test_bgv_context.cpp
     bgv_encoding_testcases test_bgv_encoding.cpp
     bgv_encryption_testcases test_bgv_encryption.cpp
+    bgv_addition_testcases test_bgv_addition.cpp
+    bgv_mod_switch_testcases test_bgv_mod_switch.cpp
 
     ckks_addition_testcases test_ckks_addition.cpp
     ckks_encoding_testcases test_ckks_encoding.cpp

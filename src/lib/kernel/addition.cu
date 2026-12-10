@@ -216,6 +216,63 @@ namespace heongpu
         }
     }
 
+    // The centered value of factor modulo t, modulo q (t < q).
+    __device__ __forceinline__ Data64 centered_factor(Data64 factor,
+                                                      Data64 plain_modulus,
+                                                      const Modulus64& q)
+    {
+        return (factor > (plain_modulus >> 1))
+                   ? q.value - (plain_modulus - factor)
+                   : factor;
+    }
+
+    __global__ void addition_scaled_bgv(Data64* in1, Data64* in2, Data64* out,
+                                        Modulus64* modulus, Data64 factor1,
+                                        Data64 factor2, Data64 plain_modulus,
+                                        bool subtract, int n_power)
+    {
+        int idx = blockIdx.x * blockDim.x + threadIdx.x; // ring size
+        int idy = blockIdx.y; // rns count
+        int idz = blockIdx.z; // cipher count
+
+        int location = idx + (idy << n_power) + ((gridDim.y * idz) << n_power);
+        const Modulus64 q = modulus[idy];
+
+        Data64 a = OPERATOR_GPU_64::mult(
+            in1[location], centered_factor(factor1, plain_modulus, q), q);
+        Data64 b = OPERATOR_GPU_64::mult(
+            in2[location], centered_factor(factor2, plain_modulus, q), q);
+        out[location] = subtract ? OPERATOR_GPU_64::sub(a, b, q)
+                                 : OPERATOR_GPU_64::add(a, b, q);
+    }
+
+    __global__ void addition_plain_scaled_bgv(Data64* cipher, Data64* plain,
+                                              Data64* out, Modulus64* modulus,
+                                              Data64 factor,
+                                              Data64 plain_modulus,
+                                              bool subtract, int n_power)
+    {
+        int idx = blockIdx.x * blockDim.x + threadIdx.x; // ring size
+        int idy = blockIdx.y; // rns count
+        int idz = blockIdx.z; // cipher count
+
+        int location = idx + (idy << n_power) + ((gridDim.y * idz) << n_power);
+        const Modulus64 q = modulus[idy];
+
+        if (idz == 0)
+        {
+            Data64 p = OPERATOR_GPU_64::mult(
+                plain[location], centered_factor(factor, plain_modulus, q), q);
+            out[location] = subtract
+                                ? OPERATOR_GPU_64::sub(cipher[location], p, q)
+                                : OPERATOR_GPU_64::add(cipher[location], p, q);
+        }
+        else
+        {
+            out[location] = cipher[location];
+        }
+    }
+
     __global__ void addition_constant_plain_ckks_poly(Data64* in1, double in2,
                                                       Data64* out,
                                                       Modulus64* modulus,

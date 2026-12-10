@@ -61,6 +61,22 @@ namespace heongpu
                                                  Modulus64* modulus,
                                                  int n_power);
 
+    // BGV: in1 * factor1 + in2 * factor2, or in1 * factor1 - in2 * factor2
+    // with subtract, for the factors modulo t taken as their centered values
+    // (balancing of correction factors).
+    __global__ void addition_scaled_bgv(Data64* in1, Data64* in2, Data64* out,
+                                        Modulus64* modulus, Data64 factor1,
+                                        Data64 factor2, Data64 plain_modulus,
+                                        bool subtract, int n_power);
+
+    // BGV: component 0 of cipher plus (minus with subtract) plain times the
+    // centered value of factor modulo t; component 1 is copied.
+    __global__ void addition_plain_scaled_bgv(Data64* cipher, Data64* plain,
+                                              Data64* out, Modulus64* modulus,
+                                              Data64 factor,
+                                              Data64 plain_modulus,
+                                              bool subtract, int n_power);
+
     __global__ void addition_constant_plain_ckks_poly(Data64* in1, double in2,
                                                       Data64* out,
                                                       Modulus64* modulus,
