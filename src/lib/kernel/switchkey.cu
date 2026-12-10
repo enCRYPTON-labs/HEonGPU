@@ -786,14 +786,18 @@ namespace heongpu
         return v;
     }
 
-    // The constants of the ModDown steps for the prime q of one limb: per
-    // step, half_mod and inverse with its Shoup constant, and floor(2^64 / q)
-    // for reductions modulo q.
+    /**
+     * @brief The constants of the ModDown steps for the prime q of one limb.
+     */
     struct DivideRoundConstants
     {
+        /// half_mod of each step.
         Data64 half_mod[kMaxDroppedPrimes];
+        /// Inverse of the dropped prime of each step modulo q.
         Data64 inverse[kMaxDroppedPrimes];
+        /// Shoup constants of inverse.
         Data64 inverse_shoup[kMaxDroppedPrimes];
+        /// floor(2^64 / q), for reductions modulo q.
         Data64 reduce_shoup;
     };
 

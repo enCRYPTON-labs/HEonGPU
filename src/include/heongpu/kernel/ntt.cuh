@@ -42,11 +42,13 @@ namespace heongpu
      */
     template <int LogN> struct FusedNTT
     {
+        /// Forward NTT of GPU-NTT's device API.
         using Forward = decltype(gpuntt::Size<(1 << LogN)>() +
                                  gpuntt::Direction<gpuntt::FORWARD>() +
                                  gpuntt::Precision<Data64>() +
                                  gpuntt::ReductionPoly<gpuntt::X_N_plus>() +
                                  gpuntt::Block());
+        /// Inverse NTT of GPU-NTT's device API.
         using Inverse = decltype(gpuntt::Size<(1 << LogN)>() +
                                  gpuntt::Direction<gpuntt::INVERSE>() +
                                  gpuntt::Precision<Data64>() +
@@ -56,25 +58,30 @@ namespace heongpu
         static_assert(Forward::num_stages == 2 && Inverse::num_stages == 2,
                       "Fused kernels expect two stages per transform");
 
+        /// First stage of the forward NTT.
         using ForwardFirst = typename Forward::template stage<0>;
+        /// Last stage of the forward NTT.
         using ForwardLast = typename Forward::template stage<1>;
+        /// First stage of the inverse NTT.
         using InverseFirst = typename Inverse::template stage<0>;
+        /// Last stage of the inverse NTT.
         using InverseLast = typename Inverse::template stage<1>;
 
         static_assert(same_entries<ForwardFirst, InverseLast>() &&
                           same_entries<ForwardLast, InverseFirst>(),
                       "Stages that are fused need the same entries");
 
+        /// Ring size.
         static constexpr int n = 1 << LogN;
 
-        // Coefficient of entry k in the polynomial of the block.
+        /// Coefficient of entry k in the polynomial of the block.
         __device__ __forceinline__ static int
         coefficient(const gpuntt::ThreadEntries& entries, int k)
         {
             return int(entries.index[k]) & (n - 1);
         }
 
-        // Fills the thread's entries with the coefficients of poly.
+        /// Fills the thread's entries with the coefficients of poly.
         template <typename Stage>
         __device__ __forceinline__ static void load(Data64* shared_memory,
                                                     const Data64* poly)
@@ -88,7 +95,7 @@ namespace heongpu
             }
         }
 
-        // Writes the thread's entries to their coefficients of poly.
+        /// Writes the thread's entries to their coefficients of poly.
         template <typename Stage>
         __device__ __forceinline__ static void
         store(const Data64* shared_memory, Data64* poly)

@@ -17,17 +17,27 @@ namespace heongpu
         int current_decomp_mod_count, int current_rns_mod_count,
         int iteration_count1, int iteration_count2, int level, int n_power);
 
-    // The ModUp tables of decompose_ntt at a level: base conversion of the
-    // digits of several primes (I_j primes from I_location for digit j) with
-    // Shoup constants. Without base_change_matrix every digit is one prime.
+    /**
+     * @brief The ModUp tables of decompose_ntt at a level: base conversion of
+     * the digits of several primes (I_j primes from I_location for digit j)
+     * with Shoup constants. Without base_change_matrix every digit is one
+     * prime.
+     */
     struct DecompositionTables
     {
+        /// Base conversion matrix.
         const Data64* base_change_matrix = nullptr;
+        /// Shoup constants of base_change_matrix.
         const Data64* base_change_matrix_shoup = nullptr;
+        /// (D_j / q_i)^-1 mod q_i, D_j the product of the primes of digit j.
         const Data64* Mi_inv = nullptr;
+        /// D_j modulo each prime of the extended basis.
         const Data64* prod = nullptr;
+        /// Shoup constants of prod.
         const Data64* prod_shoup = nullptr;
+        /// Primes of each digit.
         const int* I_j = nullptr;
+        /// First prime of each digit.
         const int* I_location = nullptr;
     };
 
@@ -60,14 +70,21 @@ namespace heongpu
         bool digits_complete, bool inverse_first, int n_power,
         cudaStream_t stream);
 
-    // The scaled BFV plaintext m * floor(q/t) + round(m * (Q mod t) / t)
-    // that encryption adds; message == nullptr adds nothing.
+    /**
+     * @brief The scaled BFV plaintext m * floor(q/t) + round(m * (Q mod t) /
+     * t) that encryption adds; message == nullptr adds nothing.
+     */
     struct BFVScaledPlaintext
     {
+        /// Message m modulo t.
         const Data64* message = nullptr;
+        /// floor(q_i / t) per prime.
         const Data64* coeffdiv_plain = nullptr;
+        /// Plaintext modulus t.
         Modulus64 plain_modulus;
+        /// Q mod t.
         Data64 Q_mod_t = 0;
+        /// Rounding threshold, (t + 1) / 2.
         Data64 upper_threshold = 0;
     };
 
@@ -95,27 +112,36 @@ namespace heongpu
                                  int ct_components, int galois_elt, int n_power,
                                  cudaStream_t stream);
 
-    // Most baby steps of one bsgs_baby_steps launch.
+    /// Most baby steps of one bsgs_baby_steps launch.
     constexpr int kMaxBabySteps = 8;
 
-    // Baby steps of BSGS: keys (nullptr for the step without rotation),
-    // outputs (2 x extended limbs each) and inverse Galois elements.
+    /**
+     * @brief Baby steps of BSGS for bsgs_baby_steps.
+     */
     struct BSGSBabySteps
     {
+        /// Galois keys, nullptr for the step without rotation.
         const Data64* keys[kMaxBabySteps] = {};
+        /// Outputs, 2 x extended limbs each.
         Data64* outputs[kMaxBabySteps] = {};
+        /// Inverse Galois elements of the rotations.
         int galois_elt_inverse[kMaxBabySteps] = {};
-        int count = 0;
+        int count = 0; ///< Number of baby steps.
     };
 
-    // Inner product of a giant step of BSGS: sum over k of
-    // baby[indices[k]] * plaintexts[k] (baby steps of 2 x extended limbs,
-    // plaintexts of extended limbs, NTT domain).
+    /**
+     * @brief Inner product of a giant step of BSGS: sum over k of
+     * baby[indices[k]] * plaintexts[k] (NTT domain).
+     */
     struct BSGSInnerProduct
     {
+        /// Baby steps, 2 x extended limbs each.
         const Data64* baby = nullptr;
+        /// Plaintexts, extended limbs each.
         const Data64* plaintexts = nullptr;
+        /// Baby step of each plaintext.
         const int* indices = nullptr;
+        /// Number of terms.
         int count = 0;
     };
 

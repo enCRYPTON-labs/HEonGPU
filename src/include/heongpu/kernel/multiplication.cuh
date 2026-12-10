@@ -24,34 +24,60 @@ namespace heongpu
                                      Data64 plain_upper_half_threshold,
                                      int n_power, int decomp_size);
 
-    // The tables of the BFV ciphertext product (BEHZ): the Q moduli, the Bsk
-    // moduli (m_sk last), m_tilde, the Q * Bsk moduli of the NTT and the
-    // base conversion constants of the context.
+    /**
+     * @brief The tables of the BFV ciphertext product (BEHZ) from the
+     * context: the Q moduli, the Bsk moduli (m_sk last), m_tilde, the
+     * Q * Bsk moduli of the NTT and the base conversion constants.
+     */
     struct BFVMultiplicationTables
     {
+        /// Q primes.
         Modulus64* q_modulus;
+        /// Bsk primes, m_sk last.
         Modulus64* bsk_modulus;
+        /// Q primes followed by the Bsk primes.
         Modulus64* q_bsk_modulus;
+        /// NTT table of the Q * Bsk primes.
         const Data64* q_bsk_ntt_table;
+        /// INTT table of the Q * Bsk primes.
         const Data64* q_bsk_intt_table;
+        /// n^-1 modulo the Q * Bsk primes.
         const Data64* q_bsk_n_inverse;
+        /// Modulus m_tilde of the Montgomery reduction.
         Modulus64 m_tilde;
+        /// Q^-1 mod m_tilde.
         Data64 inv_prod_q_mod_m_tilde;
+        /// m_tilde^-1 modulo the Bsk primes.
         const Data64* inv_m_tilde_mod_bsk;
+        /// Q modulo the Bsk primes.
         const Data64* prod_q_mod_bsk;
+        /// Base conversion matrix from Q to Bsk.
         const Data64* base_change_matrix_bsk;
+        /// Shoup constants of base_change_matrix_bsk.
         const Data64* base_change_matrix_bsk_shoup;
+        /// Base conversion row from Q to m_tilde.
         const Data64* base_change_matrix_m_tilde;
+        /// (Q / q_i)^-1 mod q_i.
         const Data64* inv_punctured_prod_mod_q;
+        /// Plaintext modulus t.
         Modulus64 plain_modulus;
+        /// Q^-1 modulo the Bsk primes.
         const Data64* inv_prod_q_mod_bsk;
+        /// (B / b_i)^-1 mod b_i for the B primes of Bsk.
         const Data64* inv_punctured_prod_mod_b;
+        /// Base conversion matrix from B to Q.
         const Data64* base_change_matrix_q;
+        /// Shoup constants of base_change_matrix_q.
         const Data64* base_change_matrix_q_shoup;
+        /// Base conversion row from B to m_sk.
         const Data64* base_change_matrix_m_sk;
+        /// B^-1 mod m_sk.
         Data64 inv_prod_b_mod_m_sk;
+        /// B modulo the Q primes.
         const Data64* prod_b_mod_q;
+        /// Number of Q primes.
         int q_size;
+        /// Number of Bsk primes.
         int bsk_size;
     };
 

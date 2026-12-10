@@ -1276,6 +1276,8 @@ namespace heongpu
          * @param input2 Second input ciphertext to be multiplied.
          * @param output Ciphertext where the relinearized product is stored.
          * @param relin_key The Relinkey object used for relinearization.
+         * @param options Optional execution options, including the CUDA stream
+         * to use. Defaults to `ExecutionOptions()`.
          */
         __host__ void multiply_relinearize(
             const Ciphertext<Scheme::CKKS>& input1,
@@ -1298,6 +1300,8 @@ namespace heongpu
          * @param input2 Second input ciphertext to be multiplied.
          * @param output Ciphertext where the rescaled product is stored.
          * @param relin_key The Relinkey object used for relinearization.
+         * @param options Optional execution options, including the CUDA stream
+         * to use. Defaults to `ExecutionOptions()`.
          */
         __host__ void multiply_relinearize_rescale(
             const Ciphertext<Scheme::CKKS>& input1,
@@ -2313,17 +2317,23 @@ namespace heongpu
                                     Ciphertext<Scheme::CKKS>& output,
                                     const cudaStream_t stream);
 
-        // 2 * r + constant in place of the product r of
-        // multiply_relinearize_ckks, before the rescaling (the double-angle
-        // step of EvalMod) or after it (Chebyshev powers).
+        /**
+         * @brief 2 * r + constant in place of the product r of
+         * multiply_relinearize_ckks, before the rescaling (the double-angle
+         * step of EvalMod) or after it (Chebyshev powers).
+         */
         struct ProductDoubling
         {
+            /// Constant added to component 0, at the scale of the result.
             double constant = 0.0;
+            /// Doubling and constant after the rescaling instead of before.
             bool after_rescale = false;
         };
 
-        // multiply_relinearize and multiply_relinearize_rescale, with the
-        // product doubled if doubling is given (rescale only).
+        /**
+         * @brief multiply_relinearize and multiply_relinearize_rescale, with
+         * the product doubled if doubling is given (rescale only).
+         */
         __host__ void
         multiply_relinearize_operation(const Ciphertext<Scheme::CKKS>& input1,
                                        const Ciphertext<Scheme::CKKS>& input2,
@@ -2333,18 +2343,20 @@ namespace heongpu
                                        std::optional<ProductDoubling> doubling,
                                        const ExecutionOptions& options);
 
-        // multiply_ckks and relinearize_external_product_inplace_ckks, then
-        // with rescale rescale_inplace_ckks_leveled, in one pipeline.
+        /**
+         * @brief multiply_ckks and relinearize_external_product_inplace_ckks,
+         * then with rescale rescale_inplace_ckks_leveled, in one pipeline.
+         */
         __host__ void multiply_relinearize_ckks(
             Ciphertext<Scheme::CKKS>& input1, Ciphertext<Scheme::CKKS>& input2,
             Ciphertext<Scheme::CKKS>& output,
             const Relinkey<Scheme::CKKS>& relin_key, bool rescale,
             std::optional<ProductDoubling> doubling, const cudaStream_t stream);
 
-        // [round(value)]_q for the first count primes.
+        /// [round(value)]_q for the first count primes.
         __host__ std::vector<Data64> rounded_rns(double value, int count) const;
 
-        // Offset of the tables of rescale_inplace_ckks_leveled at depth.
+        /// Offset of the tables of rescale_inplace_ckks_leveled at depth.
         int rescale_table_location(int depth) const;
 
         __host__ void multiply_plain_ckks(Ciphertext<Scheme::CKKS>& input1,
@@ -2366,24 +2378,27 @@ namespace heongpu
 
         ///////////////////////////////////////////////////
 
-        // c0 and c1 of a ciphertext in coefficient form and the digits of c1
-        // in P * Q_l, NTT form: the part of a Galois automorphism that does
-        // not depend on the Galois element, which automorphisms of one
-        // ciphertext can share.
-        // The digits of c1 in the NTT domain, or after the first NTT stage
-        // when not complete (for one rotation).
+        /**
+         * @brief The digits of c1 of a ciphertext in P * Q_l: the part of a
+         * Galois automorphism that does not depend on the Galois element,
+         * which automorphisms of one ciphertext can share.
+         */
         struct GaloisDecomposition
         {
+            /// Digits of c1 in the NTT domain, or after the first NTT stage.
             DeviceVector<Data64> digits;
+            /// The digits are in the NTT domain; without it they are after the
+            /// first NTT stage (for one rotation).
             bool complete;
         };
 
+        /// The decomposition of input1 for Galois automorphisms.
         __host__ GaloisDecomposition
         decompose_for_galois(Ciphertext<Scheme::CKKS>& input1,
                              const cudaStream_t stream, bool complete = true);
 
-        // Applies the automorphism of galois_elt to input1, given its
-        // decomposition.
+        /// Applies the automorphism of galois_elt to input1, given its
+        /// decomposition.
         __host__ void
         apply_galois_decomposed(Ciphertext<Scheme::CKKS>& input1,
                                 GaloisDecomposition& decomposition,
@@ -2391,18 +2406,22 @@ namespace heongpu
                                 const Galoiskey<Scheme::CKKS>& galois_key,
                                 int galois_elt, const cudaStream_t stream);
 
-        // The ModUp of key switching: splits input, the depth_-th level
-        // polynomial to be key switched in coefficient form, into the digits
-        // of the context and extends each digit to the primes of P * Q_l.
-        // Digits of c1 (coefficient form) at depth in the NTT domain, or
-        // after the first NTT stage without last_stage.
+        /**
+         * @brief The ModUp of key switching: splits c1, the polynomial to be
+         * key switched (coefficient form, at depth), into the digits of the
+         * context and extends each digit to the primes of P * Q_l. The digits
+         * are in the NTT domain, or after the first NTT stage without
+         * last_stage.
+         */
         __host__ void decompose_ntt_ckks(const Data64* c1, Data64* digits,
                                          int depth, bool last_stage,
                                          cudaStream_t stream);
 
-        // Products of the digits with the key, summed over the digits (2 x
-        // extended limbs in the NTT domain). digits_complete: digits from
-        // decompose_ntt_ckks with last_stage.
+        /**
+         * @brief Products of the digits with the key, summed over the digits
+         * (2 x extended limbs in the NTT domain). digits_complete: digits
+         * from decompose_ntt_ckks with last_stage.
+         */
         __host__ void multiply_accumulate_ckks(const Data64* digits,
                                                bool digits_complete,
                                                const Data64* key,
@@ -2445,8 +2464,8 @@ namespace heongpu
 
         ///////////////////////////////////////////////////
 
-        // input at the lower level level (on the device), copied in one
-        // pass; the result of mod_drop repeated until that level.
+        /// input at the lower level level (on the device), copied in one
+        /// pass; the result of mod_drop repeated until that level.
         __host__ Ciphertext<Scheme::CKKS>
         dropped_copy(const Ciphertext<Scheme::CKKS>& input, int level,
                      cudaStream_t stream);

@@ -1397,51 +1397,49 @@ namespace heongpu
 
         ///////////////////////////////////////////////////
 
-        // The digits of c1 of a ciphertext in P * Q, NTT form: the part of a
-
-        // Galois automorphism that does not depend on the Galois element, which
-
-        // automorphisms of one ciphertext can share.
-
-        // Without complete, the digits are after the first NTT stage (for one
-        // automorphism).
+        /**
+         * @brief The digits of c1 of a ciphertext in P * Q: the part of a
+         * Galois automorphism that does not depend on the Galois element,
+         * which automorphisms of one ciphertext can share.
+         */
         struct GaloisDecomposition
-
         {
+            /// Digits of c1 in the NTT domain, or after the first NTT stage.
             DeviceVector<Data64> digits;
+            /// The digits are in the NTT domain; without it they are after the
+            /// first NTT stage (for one automorphism).
             bool complete;
         };
 
+        /// The decomposition of input1 for Galois automorphisms.
         __host__ GaloisDecomposition
-
         decompose_for_galois(Ciphertext<Scheme::BFV>& input1,
-
                              const cudaStream_t stream, bool complete = true);
 
-        // Applies the automorphism of galois_elt to input1, given its
+        /// Applies the automorphism of galois_elt to input1, given its
+        /// decomposition.
+        __host__ void
+        apply_galois_decomposed(Ciphertext<Scheme::BFV>& input1,
+                                GaloisDecomposition& decomposition,
+                                Ciphertext<Scheme::BFV>& output,
+                                const Galoiskey<Scheme::BFV>& galois_key,
+                                int galois_elt, const cudaStream_t stream);
 
-        // decomposition.
-
-        __host__ void apply_galois_decomposed(
-
-            Ciphertext<Scheme::BFV>& input1, GaloisDecomposition& decomposition,
-
-            Ciphertext<Scheme::BFV>& output,
-            const Galoiskey<Scheme::BFV>& galois_key,
-
-            int galois_elt, const cudaStream_t stream);
-
-        // The ModUp of key switching: splits c1, a polynomial in coefficient
-        // form, into the digits of the context, extends each digit to the
-        // primes of P * Q and transforms it (only the first NTT stage without
-        // last_stage).
+        /**
+         * @brief The ModUp of key switching: splits c1, a polynomial in
+         * coefficient form, into the digits of the context, extends each
+         * digit to the primes of P * Q and transforms it (only the first NTT
+         * stage without last_stage).
+         */
         __host__ void decompose_ntt_bfv(const Data64* c1, Data64* digits,
                                         bool last_stage, cudaStream_t stream);
 
-        // Key switching of the digits: their products with the key, ModDown,
-        // ct added to the first ct_components components and, with
-        // galois_elt != 0, the automorphism. output may be ct when not
-        // permuted.
+        /**
+         * @brief Key switching of the digits: their products with the key,
+         * ModDown, ct added to the first ct_components components and, with
+         * galois_elt != 0, the automorphism. output may be ct when not
+         * permuted.
+         */
         __host__ void keyswitch_bfv(const Data64* digits, bool digits_complete,
                                     const Data64* key, const Data64* ct,
                                     Data64* output, int ct_components,
