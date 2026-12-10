@@ -94,6 +94,7 @@ namespace heongpu
                 d_ = d_vector_.size();
                 break;
             case 2: // CKKS
+            case 3: // BGV
 
                 n_ = poly_degree;
 

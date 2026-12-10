@@ -54,6 +54,8 @@ namespace heongpu
                         return "BFV";
                     case scheme_type::ckks:
                         return "CKKS";
+                    case scheme_type::bgv:
+                        return "BGV";
                     case scheme_type::tfhe:
                         return "TFHE";
                     default:

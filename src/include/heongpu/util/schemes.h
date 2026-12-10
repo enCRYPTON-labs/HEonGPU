@@ -17,7 +17,8 @@ namespace heongpu
     {
         BFV,
         CKKS,
-        TFHE
+        TFHE,
+        BGV
     };
 
     template <Scheme S> class Ciphertext;

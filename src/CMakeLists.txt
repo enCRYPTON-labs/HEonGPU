@@ -208,6 +208,31 @@ set_target_properties(heongpu_host_bfv PROPERTIES
     CUDA_ARCHITECTURES "${CMAKE_CUDA_ARCHITECTURES}"
 )
 
+set(HEONGPU_HOST_BGV_SOURCES
+    lib/host/bgv/context.cu
+)
+
+add_library(heongpu_host_bgv OBJECT ${HEONGPU_HOST_BGV_SOURCES})
+target_compile_features(heongpu_host_bgv PUBLIC cxx_std_20)
+target_include_directories(heongpu_host_bgv
+    PUBLIC
+        $<BUILD_INTERFACE:${HEONGPU_INCLUDE_PARENT}>
+        $<INSTALL_INTERFACE:${INCLUDES_INSTALL_DIR}>
+    PRIVATE
+        $<BUILD_INTERFACE:${HEONGPU_INCLUDE_ROOT}>
+        $<BUILD_INTERFACE:${HEONGPU_INCLUDE_ROOT}/host>
+        $<BUILD_INTERFACE:${HEONGPU_INCLUDE_ROOT}/util>
+        $<BUILD_INTERFACE:${HEONGPU_INCLUDE_ROOT}/kernel>
+)
+target_link_libraries(heongpu_host_bgv PUBLIC heongpu_host_core heongpu_kernel heongpu_util PRIVATE OpenSSL::Crypto)
+set_target_properties(heongpu_host_bgv PROPERTIES
+    POSITION_INDEPENDENT_CODE ON
+    CUDA_SEPARABLE_COMPILATION ON
+    CUDA_RESOLVE_DEVICE_SYMBOLS ON
+    CUDA_RUNTIME_LIBRARY Shared
+    CUDA_ARCHITECTURES "${CMAKE_CUDA_ARCHITECTURES}"
+)
+
 set(HEONGPU_HOST_CKKS_SOURCES
     lib/host/ckks/bootstrapping.cu
     lib/host/ckks/chebyshev_interpolation.cu
@@ -295,6 +320,7 @@ add_library(heongpu ${_heongpu_library_type}
     $<TARGET_OBJECTS:heongpu_kernel>
     $<TARGET_OBJECTS:heongpu_host_core>
     $<TARGET_OBJECTS:heongpu_host_bfv>
+    $<TARGET_OBJECTS:heongpu_host_bgv>
     $<TARGET_OBJECTS:heongpu_host_ckks>
     $<TARGET_OBJECTS:heongpu_host_tfhe>
 )

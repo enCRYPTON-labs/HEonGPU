@@ -32,6 +32,8 @@ set(EXECUTABLES
     bfv_relinearization_testcases test_bfv_relinearization.cpp
     bfv_rotation_testcases test_bfv_rotation.cpp
 
+    bgv_context_testcases test_bgv_context.cpp
+
     ckks_addition_testcases test_ckks_addition.cpp
     ckks_encoding_testcases test_ckks_encoding.cpp
     ckks_encryption_testcases test_ckks_encryption.cpp
