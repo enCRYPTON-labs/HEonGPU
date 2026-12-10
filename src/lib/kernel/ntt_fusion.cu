@@ -1523,15 +1523,82 @@ namespace heongpu
         return v;
     }
 
-    // ModDown applied to 0 at coefficient j of limb (prime q), from the
-    // rounded dropped limbs polys of one component (coefficient form).
-    template <int LogN>
-    __device__ __forceinline__ Data64 divide_round_lastq_term(
-        const Data64* polys, int j, int limb, const Modulus64& q,
-        const Data64* half_mod, const Data64* inverse, int dropped_count,
-        int location_step)
+    // The constants of the ModDown steps for the prime q of one limb: per
+    // step, half_mod and inverse with its Shoup constant, and floor(2^64 / q)
+    // for reductions modulo q.
+    struct DivideRoundConstants
     {
-        Data64 value = 0;
+        Data64 half_mod[kMaxDroppedPrimes];
+        Data64 inverse[kMaxDroppedPrimes];
+        Data64 inverse_shoup[kMaxDroppedPrimes];
+        Data64 reduce_shoup;
+    };
+
+    // Fills constants for limb (prime q) in the first dropped_count + 1
+    // threads of the block, followed by a block barrier, and returns them.
+    // With one dropped prime it returns nullptr and the steps use the
+    // tables.
+    __device__ __forceinline__ const DivideRoundConstants*
+    divide_round_lastq_constants(DivideRoundConstants& constants, int limb,
+                                 Data64 q, const Data64* half_mod,
+                                 const Data64* inverse, int dropped_count,
+                                 int location_step)
+    {
+        if (dropped_count == 1)
+        {
+            return nullptr;
+        }
+        const int thread = threadIdx.y * blockDim.x + threadIdx.x;
+        if (thread < dropped_count)
+        {
+            const int location = thread * (location_step - 1) -
+                                 ((thread * (thread - 1)) >> 1) + limb;
+            const Data64 w = inverse[location];
+            constants.half_mod[thread] = half_mod[location];
+            constants.inverse[thread] = w;
+            constants.inverse_shoup[thread] =
+                Data64((static_cast<unsigned __int128>(w) << 64) / q);
+        }
+        else if (thread == dropped_count)
+        {
+            constants.reduce_shoup = ~Data64(0) / q;
+        }
+        __syncthreads();
+        return &constants;
+    }
+
+    // x mod q, by the Shoup constant of 1 if constants are given.
+    __device__ __forceinline__ Data64 divide_round_lastq_reduce(
+        Data64 x, const Modulus64& q, const DivideRoundConstants* constants)
+    {
+        return constants ? shoup_mult(x, 1, constants->reduce_shoup, q.value)
+                         : OPERATOR_GPU_64::reduce_forced(x, q);
+    }
+
+    // The ModDown steps applied to value at coefficient j of limb (prime
+    // q), from the rounded dropped limbs polys of one component (coefficient
+    // form); with value 0 the rounding term of the limb. Uses constants if
+    // given, else half_mod and inverse.
+    template <int LogN>
+    __device__ __forceinline__ Data64 divide_round_lastq_steps(
+        Data64 value, const Data64* polys, int j, int limb, const Modulus64& q,
+        const DivideRoundConstants* constants, const Data64* half_mod,
+        const Data64* inverse, int dropped_count, int location_step)
+    {
+        if (constants)
+        {
+            for (int step = 0; step < dropped_count; step++)
+            {
+                const int top = dropped_count - 1 - step;
+                Data64 x = divide_round_lastq_reduce(
+                    polys[(size_t(top) << LogN) + j], q, constants);
+                x = OPERATOR_GPU_64::sub(x, constants->half_mod[step], q);
+                x = OPERATOR_GPU_64::sub(value, x, q);
+                value = shoup_mult(x, constants->inverse[step],
+                                   constants->inverse_shoup[step], q.value);
+            }
+            return value;
+        }
         int location = 0;
         for (int step = 0; step < dropped_count; step++)
         {
@@ -1616,6 +1683,13 @@ namespace heongpu
                 ? divide_round_lastq_scale(inverse, limb, dropped_count,
                                            location_step, q)
                 : 0;
+        __shared__ DivideRoundConstants storage;
+        const DivideRoundConstants* constants =
+            OnePrime
+                ? nullptr
+                : divide_round_lastq_constants(storage, limb, q.value, half_mod,
+                                               inverse, dropped_count,
+                                               location_step);
 
         const gpuntt::ThreadEntries entries = Stage().entries();
 #pragma unroll
@@ -1634,9 +1708,9 @@ namespace heongpu
             }
             else
             {
-                value = divide_round_lastq_term<LogN>(
-                    polys, j, limb, q, half_mod, inverse, dropped_count,
-                    location_step);
+                value = divide_round_lastq_steps<LogN>(
+                    0, polys, j, limb, q, constants, half_mod, inverse,
+                    dropped_count, location_step);
                 if (error_poly)
                 {
                     value = OPERATOR_GPU_64::add(
@@ -1803,6 +1877,10 @@ namespace heongpu
         const Data64* polys =
             rounded + ((size_t(component) * dropped_count) << LogN);
         Data64* poly = last + (size_t(component) << LogN);
+        __shared__ DivideRoundConstants storage;
+        const DivideRoundConstants* constants =
+            divide_round_lastq_constants(storage, limb, q.value, half_mod,
+                                         inverse, dropped_count, location_step);
         const gpuntt::ThreadEntries entries = Stage().entries();
 #pragma unroll
         for (int e = 0; e < gpuntt::ThreadEntries::count; e++)
@@ -1810,9 +1888,9 @@ namespace heongpu
             const int j = NTT::coefficient(entries, e);
             Data64 x = OPERATOR_GPU_64::mult(shared_memory[entries.position[e]],
                                              n_inverse[limb], q);
-            const Data64 term = divide_round_lastq_term<LogN>(
-                polys, j, limb, q, half_mod, inverse, dropped_count,
-                location_step);
+            const Data64 term = divide_round_lastq_steps<LogN>(
+                0, polys, j, limb, q, constants, half_mod, inverse,
+                dropped_count, location_step);
             x = OPERATOR_GPU_64::add(
                 x,
                 divide_round_lastq_double(term, doubled, nullptr, component,
@@ -1842,17 +1920,21 @@ namespace heongpu
         const Data64* polys =
             rounded + ((size_t(component) * dropped_count) << LogN);
         const Data64* last_poly = last + (size_t(component) << LogN);
+        __shared__ DivideRoundConstants storage;
+        const DivideRoundConstants* constants =
+            divide_round_lastq_constants(storage, limb, q.value, half_mod,
+                                         inverse, dropped_count, location_step);
 
         const gpuntt::ThreadEntries entries = Stage().entries();
 #pragma unroll
         for (int e = 0; e < gpuntt::ThreadEntries::count; e++)
         {
             const int j = NTT::coefficient(entries, e);
-            Data64 r = OPERATOR_GPU_64::reduce_forced(last_poly[j], q);
+            Data64 r = divide_round_lastq_reduce(last_poly[j], q, constants);
             r = OPERATOR_GPU_64::sub(r, rescale_half_mod[limb], q);
-            const Data64 term = divide_round_lastq_term<LogN>(
-                polys, j, limb, q, half_mod, inverse, dropped_count,
-                location_step);
+            const Data64 term = divide_round_lastq_steps<LogN>(
+                0, polys, j, limb, q, constants, half_mod, inverse,
+                dropped_count, location_step);
             shared_memory[entries.position[e]] = OPERATOR_GPU_64::sub(
                 divide_round_lastq_double(term, doubled, nullptr, component,
                                           limb, q),
@@ -2020,6 +2102,10 @@ namespace heongpu
                            << LogN)
                 : nullptr;
         const bool add_plain = (component == 0) && plain.message;
+        __shared__ DivideRoundConstants storage;
+        const DivideRoundConstants* constants =
+            divide_round_lastq_constants(storage, limb, q.value, half_mod,
+                                         inverse, dropped_count, location_step);
 
         const gpuntt::ThreadEntries entries = Stage().entries();
 #pragma unroll
@@ -2032,17 +2118,9 @@ namespace heongpu
             {
                 value = OPERATOR_GPU_64::add(value, error_poly[j], q);
             }
-            int location = 0;
-            for (int step = 0; step < dropped_count; step++)
-            {
-                const int top = dropped_count - 1 - step;
-                Data64 x = OPERATOR_GPU_64::reduce_forced(
-                    polys[(size_t(top) << LogN) + j], q);
-                x = OPERATOR_GPU_64::sub(x, half_mod[location + limb], q);
-                x = OPERATOR_GPU_64::sub(value, x, q);
-                value = OPERATOR_GPU_64::mult(x, inverse[location + limb], q);
-                location += location_step - 1 - step;
-            }
+            value = divide_round_lastq_steps<LogN>(
+                value, polys, j, limb, q, constants, half_mod, inverse,
+                dropped_count, location_step);
             if (add_ct)
             {
                 value = OPERATOR_GPU_64::add(ct_poly[j], value, q);
