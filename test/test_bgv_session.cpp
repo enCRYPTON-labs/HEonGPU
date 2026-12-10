@@ -75,8 +75,8 @@ TEST(BGVSession, Circuit)
 
 TEST(BGVSession, Operators)
 {
-    // Every multiplication uses a level, also by a plaintext: the compound
-    // assignments below multiply three times in a row.
+    // A multiplication uses a level, also by a vector, but not by a constant:
+    // the compound assignments below use two levels.
     Session session(params(3));
     int n = session.slot_count();
     u64 t = session.plain_modulus();
@@ -140,6 +140,27 @@ TEST(BGVSession, Operators)
         expected[i] = u64(value < 0 ? value + t : value);
     }
     EXPECT_EQ(session.decrypt(z), expected);
+}
+
+TEST(BGVSession, Constant_Keeps_The_Level)
+{
+    // A product by a constant keeps its level; one by a vector does not.
+    Session session(params(2));
+    int n = session.slot_count();
+    u64 t = session.plain_modulus();
+    std::vector<u64> xs = values(n, 1, t);
+    auto x = session.encrypt(xs);
+    int depth = x.ciphertext().depth();
+
+    auto y = 5 * x * -2;
+    y *= 7;
+    EXPECT_EQ(y.ciphertext().depth(), depth);
+    EXPECT_EQ(
+        session.decrypt(y),
+        slotwise(xs, xs, t, [](__int128 a, __int128) { return a * -70; }));
+
+    auto z = x * std::vector<std::int64_t>(n, 3);
+    EXPECT_EQ(z.ciphertext().depth(), depth + 1);
 }
 
 TEST(BGVSession, Signed_Values)

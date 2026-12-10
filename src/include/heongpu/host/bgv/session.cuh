@@ -44,7 +44,8 @@ namespace heongpu
      * compound assignments work on ciphertexts of the same session, on
      * integer constants and on vectors of slot values, with the keys of the
      * session. A product is relinearized and switched to the next level with
-     * mod_switch, and of two operands of different levels the higher one is
+     * mod_switch, except a product by a constant, which keeps its level, and
+     * of two operands of different levels the higher one is
      * switched to the level of the other first.
      *
      * The ciphertext keeps the state of its session: it stays usable after
@@ -143,7 +144,7 @@ namespace heongpu
         }
         SessionCiphertext& operator*=(std::int64_t value)
         {
-            return *this = multiply(constant(value));
+            return *this = multiply_constant(value);
         }
         // The values are encoded one per slot; the other slots are 0.
         template <detail::bgv_slot_value T>
@@ -205,12 +206,12 @@ namespace heongpu
         friend SessionCiphertext operator*(const SessionCiphertext& input1,
                                            std::int64_t input2)
         {
-            return input1.multiply(input1.constant(input2));
+            return input1.multiply_constant(input2);
         }
         friend SessionCiphertext operator*(std::int64_t input1,
                                            const SessionCiphertext& input2)
         {
-            return input2.multiply(input2.constant(input1));
+            return input2.multiply_constant(input1);
         }
 
         template <detail::bgv_slot_value T>
@@ -268,6 +269,8 @@ namespace heongpu
         SessionCiphertext add(Plaintext<Scheme::BGV> plain) const;
         SessionCiphertext sub(Plaintext<Scheme::BGV> plain) const;
         SessionCiphertext multiply(Plaintext<Scheme::BGV> plain) const;
+        // Keeps the level, as a constant adds little noise.
+        SessionCiphertext multiply_constant(std::int64_t value) const;
 
         Plaintext<Scheme::BGV>
         encode(const std::vector<std::uint64_t>& values) const;

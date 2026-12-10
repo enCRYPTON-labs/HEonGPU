@@ -16,7 +16,7 @@ int main(int argc, char* argv[])
     // operators relinearize the products and switch them to the next level,
     // and switch the operand of the higher level to the level of the other:
     // the levels of BGV need no attention. Each multiplication uses one level
-    // of the multiplicative depth.
+    // of the multiplicative depth, except one by a constant.
     heongpu::HEParams<Scheme> params;
     params.multiplicative_depth = 2;
     heongpu::HESession<Scheme> session(params);

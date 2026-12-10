@@ -299,6 +299,13 @@ namespace heongpu
         return result(std::move(product));
     }
 
+    BGVCiphertext
+    SessionCiphertext<Scheme::BGV>::multiply_constant(std::int64_t value) const
+    {
+        return result(state().operators.multiply_plain(
+            ciphertext_, constant(value), options()));
+    }
+
     BGVCiphertext SessionCiphertext<Scheme::BGV>::rotate(int shift) const
     {
         BGVState& session = state();
