@@ -186,4 +186,567 @@ namespace heongpu
             options, false);
     }
 
+    __host__ void HEKeyGenerator<Scheme::BGV>::generate_bgv_relin_key(
+        Relinkey<Scheme::BGV>& rk, const Secretkey<Scheme::BGV>& sk,
+        const ExecutionOptions& options)
+    {
+        sk.validate_context(context_);
+        if (!sk.secret_key_generated_)
+        {
+            throw StateError("Secretkey is not generated! Call "
+                             "HEKeyGenerator::generate_secret_key first.");
+        }
+
+        if (rk.relin_key_generated_)
+        {
+            throw StateError("Relinkey is already generated! "
+                             "Use a new Relinkey object.");
+        }
+
+        input_storage_manager(
+            sk,
+            [&](Secretkey<Scheme::BGV>& sk_)
+            {
+                output_storage_manager(
+                    rk,
+                    [&](Relinkey<Scheme::BGV>& rk_)
+                    {
+                        DeviceVector<Data64> errors_a(
+                            2 * context_->Q_prime_size *
+                                context_->d_leveled->operator[](0) *
+                                context_->n,
+                            options.stream_);
+                        Data64* error_poly = errors_a.data();
+                        Data64* a_poly =
+                            error_poly +
+                            (context_->Q_prime_size *
+                             context_->d_leveled->operator[](0) * context_->n);
+
+                        RandomNumberGenerator::instance()
+                            .modular_uniform_random_number_generation(
+                                a_poly, context_->modulus_->data(),
+                                context_->n_power, context_->Q_prime_size,
+                                context_->d_leveled->operator[](0),
+                                options.stream_);
+
+                        RandomNumberGenerator::instance()
+                            .modular_gaussian_random_number_generation(
+                                error_std_dev, error_poly,
+                                context_->modulus_->data(), context_->n_power,
+                                context_->Q_prime_size,
+                                context_->d_leveled->operator[](0),
+                                options.stream_);
+
+                        // The errors of BGV keys are multiples of t.
+                        error_plain_modulus_kernel<<<
+                            dim3((context_->n >> 8), context_->Q_prime_size,
+                                 context_->d_leveled->operator[](0)),
+                            256, 0, options.stream_>>>(
+                            error_poly, context_->modulus_->data(),
+                            context_->plain_modulus_.value, context_->n_power,
+                            context_->Q_prime_size);
+                        HEONGPU_CUDA_CHECK(cudaGetLastError());
+
+                        gpuntt::ntt_rns_configuration<Data64> cfg_ntt = {
+                            .n_power = context_->n_power,
+                            .ntt_type = gpuntt::FORWARD,
+                            .ntt_layout = gpuntt::PerPolynomial,
+                            .reduction_poly =
+                                gpuntt::ReductionPolynomial::X_N_plus,
+                            .stream = options.stream_};
+
+                        gpuntt::GPU_NTT_Inplace(
+                            error_poly, context_->ntt_table_->data(),
+                            context_->modulus_->data(), cfg_ntt,
+                            context_->d_leveled->operator[](0) *
+                                context_->Q_prime_size,
+                            context_->Q_prime_size);
+                        HEONGPU_CUDA_CHECK(cudaGetLastError());
+
+                        DeviceVector<Data64> output_memory(rk_.relinkey_size_,
+                                                           options.stream_);
+
+                        relinkey_gen_II_kernel<<<
+                            dim3((context_->n >> 8), context_->Q_prime_size, 1),
+                            256, 0, options.stream_>>>(
+                            output_memory.data(), sk_.data(), error_poly,
+                            a_poly, context_->modulus_->data(),
+                            context_->factor_->data(),
+                            context_->Sk_pair_leveled->operator[](0).data(),
+                            context_->n_power, context_->Q_prime_size,
+                            context_->d_leveled->operator[](0),
+                            context_->Q_size, context_->P_size);
+                        HEONGPU_CUDA_CHECK(cudaGetLastError());
+
+                        rk_.memory_set(std::move(output_memory));
+
+                        rk_.relin_key_generated_ = true;
+                    },
+                    options);
+            },
+            options, false);
+    }
+
+    __host__ void HEKeyGenerator<Scheme::BGV>::generate_bgv_galois_key(
+        Galoiskey<Scheme::BGV>& gk, const Secretkey<Scheme::BGV>& sk,
+        const ExecutionOptions& options)
+    {
+        sk.validate_context(context_);
+        if (!sk.secret_key_generated_)
+        {
+            throw StateError("Secretkey is not generated! Call "
+                             "HEKeyGenerator::generate_secret_key first.");
+        }
+
+        if (gk.galois_key_generated_)
+        {
+            throw StateError("Galoiskey is already generated! "
+                             "Use a new Galoiskey object.");
+        }
+
+        input_storage_manager(
+            sk,
+            [&](Secretkey<Scheme::BGV>& sk_)
+            {
+                DeviceVector<Data64> errors_a(
+                    2 * context_->Q_prime_size *
+                        context_->d_leveled->operator[](0) * context_->n,
+                    options.stream_);
+                Data64* error_poly = errors_a.data();
+                Data64* a_poly =
+                    error_poly +
+                    (context_->Q_prime_size *
+                     context_->d_leveled->operator[](0) * context_->n);
+
+                if (!gk.customized)
+                {
+                    // Positive Row Shift
+                    for (auto& galois : gk.galois_elt)
+                    {
+                        RandomNumberGenerator::instance()
+                            .modular_uniform_random_number_generation(
+                                a_poly, context_->modulus_->data(),
+                                context_->n_power, context_->Q_prime_size,
+                                context_->d_leveled->operator[](0),
+                                options.stream_);
+
+                        RandomNumberGenerator::instance()
+                            .modular_gaussian_random_number_generation(
+                                error_std_dev, error_poly,
+                                context_->modulus_->data(), context_->n_power,
+                                context_->Q_prime_size,
+                                context_->d_leveled->operator[](0),
+                                options.stream_);
+
+                        // The errors of BGV keys are multiples of t.
+                        error_plain_modulus_kernel<<<
+                            dim3((context_->n >> 8), context_->Q_prime_size,
+                                 context_->d_leveled->operator[](0)),
+                            256, 0, options.stream_>>>(
+                            error_poly, context_->modulus_->data(),
+                            context_->plain_modulus_.value, context_->n_power,
+                            context_->Q_prime_size);
+                        HEONGPU_CUDA_CHECK(cudaGetLastError());
+
+                        gpuntt::ntt_rns_configuration<Data64> cfg_ntt = {
+                            .n_power = context_->n_power,
+                            .ntt_type = gpuntt::FORWARD,
+                            .ntt_layout = gpuntt::PerPolynomial,
+                            .reduction_poly =
+                                gpuntt::ReductionPolynomial::X_N_plus,
+                            .stream = options.stream_};
+
+                        gpuntt::GPU_NTT_Inplace(
+                            error_poly, context_->ntt_table_->data(),
+                            context_->modulus_->data(), cfg_ntt,
+                            context_->d_leveled->operator[](0) *
+                                context_->Q_prime_size,
+                            context_->Q_prime_size);
+                        HEONGPU_CUDA_CHECK(cudaGetLastError());
+
+                        int inv_galois =
+                            modInverse(galois.second, 2 * context_->n);
+
+                        DeviceVector<Data64> output_memory(gk.galoiskey_size_,
+                                                           options.stream_);
+
+                        galoiskey_gen_II_kernel<<<
+                            dim3((context_->n >> 8), context_->Q_prime_size, 1),
+                            256, 0, options.stream_>>>(
+                            output_memory.data(), sk_.data(), error_poly,
+                            a_poly, context_->modulus_->data(),
+                            context_->factor_->data(), inv_galois,
+                            context_->Sk_pair_leveled->operator[](0).data(),
+                            context_->n_power, context_->Q_prime_size,
+                            context_->d_leveled->operator[](0),
+                            context_->Q_size, context_->P_size);
+                        HEONGPU_CUDA_CHECK(cudaGetLastError());
+
+                        if (detail::stored_type(options.storage_) ==
+                            storage_type::device)
+                        {
+                            gk.device_location_[galois.second] =
+                                std::move(output_memory);
+                        }
+                        else
+                        {
+                            gk.host_location_[galois.second] =
+                                HostVector<Data64>(gk.galoiskey_size_);
+                            HEONGPU_CUDA_CHECK(cudaMemcpyAsync(
+                                gk.host_location_[galois.second].data(),
+                                output_memory.data(),
+                                gk.galoiskey_size_ * sizeof(Data64),
+                                cudaMemcpyDeviceToHost, options.stream_));
+                        }
+                    }
+
+                    // Columns Rotate
+                    RandomNumberGenerator::instance()
+                        .modular_uniform_random_number_generation(
+                            a_poly, context_->modulus_->data(),
+                            context_->n_power, context_->Q_prime_size,
+                            context_->d_leveled->operator[](0),
+                            options.stream_);
+
+                    RandomNumberGenerator::instance()
+                        .modular_gaussian_random_number_generation(
+                            error_std_dev, error_poly,
+                            context_->modulus_->data(), context_->n_power,
+                            context_->Q_prime_size,
+                            context_->d_leveled->operator[](0),
+                            options.stream_);
+
+                    // The errors of BGV keys are multiples of t.
+                    error_plain_modulus_kernel<<<
+                        dim3((context_->n >> 8), context_->Q_prime_size,
+                             context_->d_leveled->operator[](0)),
+                        256, 0, options.stream_>>>(
+                        error_poly, context_->modulus_->data(),
+                        context_->plain_modulus_.value, context_->n_power,
+                        context_->Q_prime_size);
+                    HEONGPU_CUDA_CHECK(cudaGetLastError());
+
+                    gpuntt::ntt_rns_configuration<Data64> cfg_ntt = {
+                        .n_power = context_->n_power,
+                        .ntt_type = gpuntt::FORWARD,
+                        .ntt_layout = gpuntt::PerPolynomial,
+                        .reduction_poly = gpuntt::ReductionPolynomial::X_N_plus,
+                        .stream = options.stream_};
+
+                    gpuntt::GPU_NTT_Inplace(error_poly,
+                                            context_->ntt_table_->data(),
+                                            context_->modulus_->data(), cfg_ntt,
+                                            context_->d_leveled->operator[](0) *
+                                                context_->Q_prime_size,
+                                            context_->Q_prime_size);
+                    HEONGPU_CUDA_CHECK(cudaGetLastError());
+
+                    DeviceVector<Data64> output_memory(gk.galoiskey_size_,
+                                                       options.stream_);
+
+                    galoiskey_gen_II_kernel<<<dim3((context_->n >> 8),
+                                                   context_->Q_prime_size, 1),
+                                              256, 0, options.stream_>>>(
+                        output_memory.data(), sk_.data(), error_poly, a_poly,
+                        context_->modulus_->data(), context_->factor_->data(),
+                        gk.galois_elt_zero,
+                        context_->Sk_pair_leveled->operator[](0).data(),
+                        context_->n_power, context_->Q_prime_size,
+                        context_->d_leveled->operator[](0), context_->Q_size,
+                        context_->P_size);
+                    HEONGPU_CUDA_CHECK(cudaGetLastError());
+
+                    if (detail::stored_type(options.storage_) ==
+                        storage_type::device)
+                    {
+                        gk.zero_device_location_ = std::move(output_memory);
+                    }
+                    else
+                    {
+                        gk.zero_host_location_ =
+                            HostVector<Data64>(gk.galoiskey_size_);
+                        HEONGPU_CUDA_CHECK(cudaMemcpyAsync(
+                            gk.zero_host_location_.data(), output_memory.data(),
+                            gk.galoiskey_size_ * sizeof(Data64),
+                            cudaMemcpyDeviceToHost, options.stream_));
+                    }
+                }
+                else
+                {
+                    for (auto& galois_ : gk.custom_galois_elt)
+                    {
+                        RandomNumberGenerator::instance()
+                            .modular_uniform_random_number_generation(
+                                a_poly, context_->modulus_->data(),
+                                context_->n_power, context_->Q_prime_size,
+                                context_->d_leveled->operator[](0),
+                                options.stream_);
+
+                        RandomNumberGenerator::instance()
+                            .modular_gaussian_random_number_generation(
+                                error_std_dev, error_poly,
+                                context_->modulus_->data(), context_->n_power,
+                                context_->Q_prime_size,
+                                context_->d_leveled->operator[](0),
+                                options.stream_);
+
+                        // The errors of BGV keys are multiples of t.
+                        error_plain_modulus_kernel<<<
+                            dim3((context_->n >> 8), context_->Q_prime_size,
+                                 context_->d_leveled->operator[](0)),
+                            256, 0, options.stream_>>>(
+                            error_poly, context_->modulus_->data(),
+                            context_->plain_modulus_.value, context_->n_power,
+                            context_->Q_prime_size);
+                        HEONGPU_CUDA_CHECK(cudaGetLastError());
+
+                        gpuntt::ntt_rns_configuration<Data64> cfg_ntt = {
+                            .n_power = context_->n_power,
+                            .ntt_type = gpuntt::FORWARD,
+                            .ntt_layout = gpuntt::PerPolynomial,
+                            .reduction_poly =
+                                gpuntt::ReductionPolynomial::X_N_plus,
+                            .stream = options.stream_};
+
+                        gpuntt::GPU_NTT_Inplace(
+                            error_poly, context_->ntt_table_->data(),
+                            context_->modulus_->data(), cfg_ntt,
+                            context_->d_leveled->operator[](0) *
+                                context_->Q_prime_size,
+                            context_->Q_prime_size);
+                        HEONGPU_CUDA_CHECK(cudaGetLastError());
+
+                        int inv_galois = modInverse(galois_, 2 * context_->n);
+
+                        DeviceVector<Data64> output_memory(gk.galoiskey_size_,
+                                                           options.stream_);
+
+                        galoiskey_gen_II_kernel<<<
+                            dim3((context_->n >> 8), context_->Q_prime_size, 1),
+                            256, 0, options.stream_>>>(
+                            output_memory.data(), sk_.data(), error_poly,
+                            a_poly, context_->modulus_->data(),
+                            context_->factor_->data(), inv_galois,
+                            context_->Sk_pair_leveled->operator[](0).data(),
+                            context_->n_power, context_->Q_prime_size,
+                            context_->d_leveled->operator[](0),
+                            context_->Q_size, context_->P_size);
+                        HEONGPU_CUDA_CHECK(cudaGetLastError());
+
+                        if (detail::stored_type(options.storage_) ==
+                            storage_type::device)
+                        {
+                            gk.device_location_[galois_] =
+                                std::move(output_memory);
+                        }
+                        else
+                        {
+                            gk.host_location_[galois_] =
+                                HostVector<Data64>(gk.galoiskey_size_);
+                            HEONGPU_CUDA_CHECK(cudaMemcpyAsync(
+                                gk.host_location_[galois_].data(),
+                                output_memory.data(),
+                                gk.galoiskey_size_ * sizeof(Data64),
+                                cudaMemcpyDeviceToHost, options.stream_));
+                        }
+                    }
+
+                    // Columns Rotate
+                    RandomNumberGenerator::instance()
+                        .modular_uniform_random_number_generation(
+                            a_poly, context_->modulus_->data(),
+                            context_->n_power, context_->Q_prime_size,
+                            context_->d_leveled->operator[](0),
+                            options.stream_);
+
+                    RandomNumberGenerator::instance()
+                        .modular_gaussian_random_number_generation(
+                            error_std_dev, error_poly,
+                            context_->modulus_->data(), context_->n_power,
+                            context_->Q_prime_size,
+                            context_->d_leveled->operator[](0),
+                            options.stream_);
+
+                    // The errors of BGV keys are multiples of t.
+                    error_plain_modulus_kernel<<<
+                        dim3((context_->n >> 8), context_->Q_prime_size,
+                             context_->d_leveled->operator[](0)),
+                        256, 0, options.stream_>>>(
+                        error_poly, context_->modulus_->data(),
+                        context_->plain_modulus_.value, context_->n_power,
+                        context_->Q_prime_size);
+                    HEONGPU_CUDA_CHECK(cudaGetLastError());
+
+                    gpuntt::ntt_rns_configuration<Data64> cfg_ntt = {
+                        .n_power = context_->n_power,
+                        .ntt_type = gpuntt::FORWARD,
+                        .ntt_layout = gpuntt::PerPolynomial,
+                        .reduction_poly = gpuntt::ReductionPolynomial::X_N_plus,
+                        .stream = options.stream_};
+
+                    gpuntt::GPU_NTT_Inplace(error_poly,
+                                            context_->ntt_table_->data(),
+                                            context_->modulus_->data(), cfg_ntt,
+                                            context_->d_leveled->operator[](0) *
+                                                context_->Q_prime_size,
+                                            context_->Q_prime_size);
+                    HEONGPU_CUDA_CHECK(cudaGetLastError());
+
+                    DeviceVector<Data64> output_memory(gk.galoiskey_size_,
+                                                       options.stream_);
+
+                    galoiskey_gen_II_kernel<<<dim3((context_->n >> 8),
+                                                   context_->Q_prime_size, 1),
+                                              256, 0, options.stream_>>>(
+                        output_memory.data(), sk_.data(), error_poly, a_poly,
+                        context_->modulus_->data(), context_->factor_->data(),
+                        gk.galois_elt_zero,
+                        context_->Sk_pair_leveled->operator[](0).data(),
+                        context_->n_power, context_->Q_prime_size,
+                        context_->d_leveled->operator[](0), context_->Q_size,
+                        context_->P_size);
+                    HEONGPU_CUDA_CHECK(cudaGetLastError());
+
+                    if (detail::stored_type(options.storage_) ==
+                        storage_type::device)
+                    {
+                        gk.zero_device_location_ = std::move(output_memory);
+                    }
+                    else
+                    {
+                        gk.zero_host_location_ =
+                            HostVector<Data64>(gk.galoiskey_size_);
+                        HEONGPU_CUDA_CHECK(cudaMemcpyAsync(
+                            gk.zero_host_location_.data(), output_memory.data(),
+                            gk.galoiskey_size_ * sizeof(Data64),
+                            cudaMemcpyDeviceToHost, options.stream_));
+                    }
+                }
+
+                gk.galois_key_generated_ = true;
+                gk.storage_type_ = detail::stored_type(options.storage_);
+            },
+            options, false);
+    }
+
+    __host__ void HEKeyGenerator<Scheme::BGV>::generate_bgv_switch_key(
+        Switchkey<Scheme::BGV>& swk, const Secretkey<Scheme::BGV>& new_sk,
+        const Secretkey<Scheme::BGV>& old_sk, const ExecutionOptions& options)
+    {
+        old_sk.validate_context(context_);
+        if (!old_sk.secret_key_generated_)
+        {
+            throw StateError("Secretkey is not generated! Call "
+                             "HEKeyGenerator::generate_secret_key first.");
+        }
+
+        new_sk.validate_context(context_);
+        if (!new_sk.secret_key_generated_)
+        {
+            throw std::logic_error("Ner Secretkey is not generated!");
+        }
+
+        if (swk.switch_key_generated_)
+        {
+            throw StateError("Switchkey is already generated! "
+                             "Use a new Switchkey object.");
+        }
+
+        input_storage_manager(
+            old_sk,
+            [&](Secretkey<Scheme::BGV>& old_sk_)
+            {
+                input_storage_manager(
+                    new_sk,
+                    [&](Secretkey<Scheme::BGV>& new_sk_)
+                    {
+                        output_storage_manager(
+                            swk,
+                            [&](Switchkey<Scheme::BGV>& swk_)
+                            {
+                                DeviceVector<Data64> errors_a(
+                                    2 * context_->Q_prime_size *
+                                        context_->d_leveled->operator[](0) *
+                                        context_->n,
+                                    options.stream_);
+                                Data64* error_poly = errors_a.data();
+                                Data64* a_poly =
+                                    error_poly +
+                                    (context_->Q_prime_size *
+                                     context_->d_leveled->operator[](0) *
+                                     context_->n);
+
+                                RandomNumberGenerator::instance()
+                                    .modular_uniform_random_number_generation(
+                                        a_poly, context_->modulus_->data(),
+                                        context_->n_power,
+                                        context_->Q_prime_size,
+                                        context_->d_leveled->operator[](0),
+                                        options.stream_);
+
+                                RandomNumberGenerator::instance()
+                                    .modular_gaussian_random_number_generation(
+                                        error_std_dev, error_poly,
+                                        context_->modulus_->data(),
+                                        context_->n_power,
+                                        context_->Q_prime_size,
+                                        context_->d_leveled->operator[](0),
+                                        options.stream_);
+
+                                // The errors of BGV keys are multiples of t.
+                                error_plain_modulus_kernel<<<
+                                    dim3((context_->n >> 8),
+                                         context_->Q_prime_size,
+                                         context_->d_leveled->operator[](0)),
+                                    256, 0, options.stream_>>>(
+                                    error_poly, context_->modulus_->data(),
+                                    context_->plain_modulus_.value,
+                                    context_->n_power, context_->Q_prime_size);
+                                HEONGPU_CUDA_CHECK(cudaGetLastError());
+
+                                gpuntt::ntt_rns_configuration<Data64> cfg_ntt =
+                                    {.n_power = context_->n_power,
+                                     .ntt_type = gpuntt::FORWARD,
+                                     .ntt_layout = gpuntt::PerPolynomial,
+                                     .reduction_poly =
+                                         gpuntt::ReductionPolynomial::X_N_plus,
+                                     .stream = options.stream_};
+
+                                gpuntt::GPU_NTT_Inplace(
+                                    error_poly, context_->ntt_table_->data(),
+                                    context_->modulus_->data(), cfg_ntt,
+                                    context_->d_leveled->operator[](0) *
+                                        context_->Q_prime_size,
+                                    context_->Q_prime_size);
+                                HEONGPU_CUDA_CHECK(cudaGetLastError());
+
+                                DeviceVector<Data64> output_memory(
+                                    swk_.switchkey_size_, options.stream_);
+
+                                switchkey_gen_II_kernel<<<
+                                    dim3((context_->n >> 8),
+                                         context_->Q_prime_size, 1),
+                                    256, 0, options.stream_>>>(
+                                    output_memory.data(), new_sk_.data(),
+                                    old_sk_.data(), error_poly, a_poly,
+                                    context_->modulus_->data(),
+                                    context_->factor_->data(),
+                                    context_->Sk_pair_leveled->operator[](0)
+                                        .data(),
+                                    context_->n_power, context_->Q_prime_size,
+                                    context_->d_leveled->operator[](0),
+                                    context_->Q_size, context_->P_size);
+                                HEONGPU_CUDA_CHECK(cudaGetLastError());
+
+                                swk_.memory_set(std::move(output_memory));
+
+                                swk_.switch_key_generated_ = true;
+                            },
+                            options);
+                    },
+                    options, false);
+            },
+            options, false);
+    }
+
 } // namespace heongpu

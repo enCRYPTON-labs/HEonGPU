@@ -214,6 +214,7 @@ set(HEONGPU_HOST_BGV_SOURCES
     lib/host/bgv/decryptor.cu
     lib/host/bgv/encoder.cu
     lib/host/bgv/encryptor.cu
+    lib/host/bgv/evaluationkey.cu
     lib/host/bgv/keygenerator.cu
     lib/host/bgv/operator.cu
     lib/host/bgv/plaintext.cu

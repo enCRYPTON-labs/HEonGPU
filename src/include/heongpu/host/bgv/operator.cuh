@@ -16,6 +16,10 @@
 #include <heongpu/host/bgv/encoder.cuh>
 #include <heongpu/host/bgv/plaintext.cuh>
 #include <heongpu/host/bgv/ciphertext.cuh>
+#include <heongpu/host/bgv/evaluationkey.cuh>
+
+#include <optional>
+#include <vector>
 
 namespace heongpu
 {
@@ -296,6 +300,206 @@ namespace heongpu
             transform_to_ntt(input1, input1, options);
         }
 
+        /**
+         * @brief Multiplies two ciphertexts of the same level and stores the
+         * three component result in the output; relinearize it before other
+         * operations that need two components. The correction factor is the
+         * product of those of the inputs.
+         *
+         * @param input1 First input ciphertext to be multiplied.
+         * @param input2 Second input ciphertext to be multiplied.
+         * @param output Ciphertext where the result of the multiplication is
+         * stored.
+         */
+        __host__ void
+        multiply(const Ciphertext<Scheme::BGV>& input1,
+                 const Ciphertext<Scheme::BGV>& input2,
+                 Ciphertext<Scheme::BGV>& output,
+                 const ExecutionOptions& options = ExecutionOptions());
+
+        /**
+         * @brief Multiplies two ciphertexts in-place, modifying the first
+         * ciphertext.
+         *
+         * @param input1 Ciphertext to be multiplied, and where the result will
+         * be stored.
+         * @param input2 Second input ciphertext to be multiplied.
+         */
+        __host__ void
+        multiply_inplace(Ciphertext<Scheme::BGV>& input1,
+                         const Ciphertext<Scheme::BGV>& input2,
+                         const ExecutionOptions& options = ExecutionOptions())
+        {
+            multiply(input1, input2, input1, options);
+        }
+
+        /**
+         * @brief Relinearizes a three component ciphertext in-place with the
+         * relinearization key.
+         *
+         * @param input1 Ciphertext to be relinearized.
+         * @param relin_key The Relinkey object used for relinearization.
+         */
+        __host__ void relinearize_inplace(
+            Ciphertext<Scheme::BGV>& input1,
+            const Relinkey<Scheme::BGV>& relin_key,
+            const ExecutionOptions& options = ExecutionOptions());
+
+        /**
+         * @brief Multiplies two ciphertexts and relinearizes the product in
+         * one pipeline: the same result as multiply followed by
+         * relinearize_inplace.
+         *
+         * @param input1 First input ciphertext to be multiplied.
+         * @param input2 Second input ciphertext to be multiplied.
+         * @param output Ciphertext where the relinearized product is stored.
+         * @param relin_key The Relinkey object used for relinearization.
+         */
+        __host__ void multiply_relinearize(
+            const Ciphertext<Scheme::BGV>& input1,
+            const Ciphertext<Scheme::BGV>& input2,
+            Ciphertext<Scheme::BGV>& output,
+            const Relinkey<Scheme::BGV>& relin_key,
+            const ExecutionOptions& options = ExecutionOptions());
+
+        /**
+         * @brief multiply_relinearize followed by mod_switch, the usual step
+         * of a BGV multiplication.
+         *
+         * @param input1 First input ciphertext to be multiplied.
+         * @param input2 Second input ciphertext to be multiplied.
+         * @param output Ciphertext where the result is stored.
+         * @param relin_key The Relinkey object used for relinearization.
+         */
+        __host__ void multiply_relinearize_mod_switch(
+            const Ciphertext<Scheme::BGV>& input1,
+            const Ciphertext<Scheme::BGV>& input2,
+            Ciphertext<Scheme::BGV>& output,
+            const Relinkey<Scheme::BGV>& relin_key,
+            const ExecutionOptions& options = ExecutionOptions());
+
+        /**
+         * @brief Rotates both rows of the slots of a ciphertext by shift and
+         * stores the result in the output. Shifts without their own key are
+         * composed from the power of two keys.
+         *
+         * @param input1 Input ciphertext to be rotated.
+         * @param output Ciphertext where the result of the rotation is stored.
+         * @param galois_key Galois key used for the rotation operation.
+         * @param shift Number of positions to shift the rows.
+         */
+        __host__ void
+        rotate_rows(const Ciphertext<Scheme::BGV>& input1,
+                    Ciphertext<Scheme::BGV>& output,
+                    const Galoiskey<Scheme::BGV>& galois_key, int shift,
+                    const ExecutionOptions& options = ExecutionOptions());
+
+        /**
+         * @brief Rotates the rows of a ciphertext in-place; see rotate_rows.
+         *
+         * @param input1 Ciphertext to be rotated.
+         * @param galois_key Galois key used for the rotation operation.
+         * @param shift Number of positions to shift the rows.
+         */
+        __host__ void rotate_rows_inplace(
+            Ciphertext<Scheme::BGV>& input1,
+            const Galoiskey<Scheme::BGV>& galois_key, int shift,
+            const ExecutionOptions& options = ExecutionOptions())
+        {
+            rotate_rows(input1, input1, galois_key, shift, options);
+        }
+
+        /**
+         * @brief Swaps the two rows of the slots of a ciphertext and stores
+         * the result in the output.
+         *
+         * @param input1 Input ciphertext to be rotated.
+         * @param output Ciphertext where the result of the rotation is stored.
+         * @param galois_key Galois key used for the rotation operation.
+         */
+        __host__ void
+        rotate_columns(const Ciphertext<Scheme::BGV>& input1,
+                       Ciphertext<Scheme::BGV>& output,
+                       const Galoiskey<Scheme::BGV>& galois_key,
+                       const ExecutionOptions& options = ExecutionOptions());
+
+        /**
+         * @brief Applies a Galois automorphism, which galois_key has a key
+         * for, to the ciphertext and stores the result in the output.
+         *
+         * @param input1 Input ciphertext to which the Galois operation will be
+         * applied.
+         * @param output Ciphertext where the result of the Galois operation is
+         * stored.
+         * @param galois_key Galois key used for the operation.
+         * @param galois_elt The Galois element to apply.
+         */
+        __host__ void
+        apply_galois(const Ciphertext<Scheme::BGV>& input1,
+                     Ciphertext<Scheme::BGV>& output,
+                     const Galoiskey<Scheme::BGV>& galois_key, int galois_elt,
+                     const ExecutionOptions& options = ExecutionOptions());
+
+        /**
+         * @brief Applies a Galois automorphism to the ciphertext in-place; see
+         * apply_galois.
+         *
+         * @param input1 Ciphertext to which the Galois operation will be
+         * applied.
+         * @param galois_key Galois key used for the operation.
+         * @param galois_elt The Galois element to apply.
+         */
+        __host__ void apply_galois_inplace(
+            Ciphertext<Scheme::BGV>& input1,
+            const Galoiskey<Scheme::BGV>& galois_key, int galois_elt,
+            const ExecutionOptions& options = ExecutionOptions())
+        {
+            apply_galois(input1, input1, galois_key, galois_elt, options);
+        }
+
+        /**
+         * @brief Switches a ciphertext to the secret key of switch_key and
+         * stores the result in the output.
+         *
+         * @param input1 Input ciphertext to be key-switched.
+         * @param output Ciphertext where the result of the key switching is
+         * stored.
+         * @param switch_key Switch key used for the key switching operation.
+         */
+        __host__ void
+        keyswitch(const Ciphertext<Scheme::BGV>& input1,
+                  Ciphertext<Scheme::BGV>& output,
+                  const Switchkey<Scheme::BGV>& switch_key,
+                  const ExecutionOptions& options = ExecutionOptions());
+
+        /**
+         * @brief Multiplies a ciphertext by X^index (index from 0 to 2N - 1)
+         * and stores the result in the output. The noise does not grow.
+         *
+         * @param input1 Input ciphertext.
+         * @param output Ciphertext where the result is stored.
+         * @param index Exponent of X.
+         */
+        __host__ void multiply_power_of_X(
+            const Ciphertext<Scheme::BGV>& input1,
+            Ciphertext<Scheme::BGV>& output, int index,
+            const ExecutionOptions& options = ExecutionOptions());
+
+        /**
+         * @brief Returns input1 rotated by each of shifts: the same results as
+         * rotate_rows(input1, output, galois_key, shift) for each shift. The
+         * rotations by shifts that galois_key has a key for share the
+         * decomposition of input1 that key switching starts with, which is
+         * computed once, so each of them after the first costs less than a
+         * rotate_rows. Other shifts are composed from the power of two keys,
+         * as rotate_rows does.
+         */
+        __host__ std::vector<Ciphertext<Scheme::BGV>> rotate_rows_hoisted(
+            const Ciphertext<Scheme::BGV>& input1,
+            const Galoiskey<Scheme::BGV>& galois_key,
+            const std::vector<int>& shifts,
+            const ExecutionOptions& options = ExecutionOptions());
+
         HEOperator() = default;
         HEOperator(const HEOperator& copy) = default;
         HEOperator(HEOperator&& source) = default;
@@ -408,7 +612,191 @@ namespace heongpu
             return output;
         }
 
+        /**
+         * @brief Returns input1 * input2; see multiply(input1, input2, output).
+         */
+        __host__ Ciphertext<Scheme::BGV>
+        multiply(const Ciphertext<Scheme::BGV>& input1,
+                 const Ciphertext<Scheme::BGV>& input2,
+                 const ExecutionOptions& options = ExecutionOptions())
+        {
+            Ciphertext<Scheme::BGV> output(context_, options);
+            multiply(input1, input2, output, options);
+            return output;
+        }
+
+        /**
+         * @brief Returns the relinearized input1 * input2; see
+         * multiply_relinearize(input1, input2, output, relin_key).
+         */
+        __host__ Ciphertext<Scheme::BGV> multiply_relinearize(
+            const Ciphertext<Scheme::BGV>& input1,
+            const Ciphertext<Scheme::BGV>& input2,
+            const Relinkey<Scheme::BGV>& relin_key,
+            const ExecutionOptions& options = ExecutionOptions())
+        {
+            Ciphertext<Scheme::BGV> output(context_, options);
+            multiply_relinearize(input1, input2, output, relin_key, options);
+            return output;
+        }
+
+        /**
+         * @brief Returns the relinearized input1 * input2 at the next level;
+         * see multiply_relinearize_mod_switch(input1, input2, output,
+         * relin_key).
+         */
+        __host__ Ciphertext<Scheme::BGV> multiply_relinearize_mod_switch(
+            const Ciphertext<Scheme::BGV>& input1,
+            const Ciphertext<Scheme::BGV>& input2,
+            const Relinkey<Scheme::BGV>& relin_key,
+            const ExecutionOptions& options = ExecutionOptions())
+        {
+            Ciphertext<Scheme::BGV> output(context_, options);
+            multiply_relinearize_mod_switch(input1, input2, output, relin_key,
+                                            options);
+            return output;
+        }
+
+        /**
+         * @brief Returns input1 rotated by shift; see rotate_rows(input1,
+         * output, galois_key, shift).
+         */
+        __host__ Ciphertext<Scheme::BGV>
+        rotate_rows(const Ciphertext<Scheme::BGV>& input1,
+                    const Galoiskey<Scheme::BGV>& galois_key, int shift,
+                    const ExecutionOptions& options = ExecutionOptions())
+        {
+            Ciphertext<Scheme::BGV> output(context_, options);
+            rotate_rows(input1, output, galois_key, shift, options);
+            return output;
+        }
+
+        /**
+         * @brief Returns input1 with its rows swapped; see
+         * rotate_columns(input1, output, galois_key).
+         */
+        __host__ Ciphertext<Scheme::BGV>
+        rotate_columns(const Ciphertext<Scheme::BGV>& input1,
+                       const Galoiskey<Scheme::BGV>& galois_key,
+                       const ExecutionOptions& options = ExecutionOptions())
+        {
+            Ciphertext<Scheme::BGV> output(context_, options);
+            rotate_columns(input1, output, galois_key, options);
+            return output;
+        }
+
+        /**
+         * @brief Returns a ciphertext whose slots all hold the sum of the slots
+         * of input1, over both rows. Uses log2(row size) rotations by the
+         * steps 1, 2, 4, ..., row size / 2 and one column rotation, so
+         * galois_key needs a key for each of these steps, as
+         * Galoiskey(context, log2(row size) - 1) has.
+         */
+        __host__ Ciphertext<Scheme::BGV>
+        sum_slots(const Ciphertext<Scheme::BGV>& input1,
+                  const Galoiskey<Scheme::BGV>& galois_key,
+                  const ExecutionOptions& options = ExecutionOptions())
+        {
+            Ciphertext<Scheme::BGV> result = input1;
+            for (int step = 1; step < (context_->n >> 1); step <<= 1)
+            {
+                Ciphertext<Scheme::BGV> rotated(context_, options);
+                rotate_rows(result, rotated, galois_key, step, options);
+                add_inplace(result, rotated, options);
+            }
+            Ciphertext<Scheme::BGV> swapped(context_, options);
+            rotate_columns(result, swapped, galois_key, options);
+            add_inplace(result, swapped, options);
+            return result;
+        }
+
+        /**
+         * @brief Returns a ciphertext whose slots all hold the inner product
+         * of the slots of input1 and input2. Multiplies, relinearizes and then
+         * calls sum_slots.
+         */
+        __host__ Ciphertext<Scheme::BGV>
+        inner_product(const Ciphertext<Scheme::BGV>& input1,
+                      const Ciphertext<Scheme::BGV>& input2,
+                      const Relinkey<Scheme::BGV>& relin_key,
+                      const Galoiskey<Scheme::BGV>& galois_key,
+                      const ExecutionOptions& options = ExecutionOptions())
+        {
+            Ciphertext<Scheme::BGV> product(context_, options);
+            multiply_relinearize(input1, input2, product, relin_key, options);
+            return sum_slots(product, galois_key, options);
+        }
+
+        /**
+         * @brief Returns a ciphertext whose slots all hold the inner product
+         * of the slots of input1 and input2. Multiplies and then calls
+         * sum_slots.
+         */
+        __host__ Ciphertext<Scheme::BGV>
+        inner_product(const Ciphertext<Scheme::BGV>& input1,
+                      const Plaintext<Scheme::BGV>& input2,
+                      const Galoiskey<Scheme::BGV>& galois_key,
+                      const ExecutionOptions& options = ExecutionOptions())
+        {
+            Ciphertext<Scheme::BGV> product(context_, options);
+            multiply_plain(input1, input2, product, options);
+            return sum_slots(product, galois_key, options);
+        }
+
       protected:
+        // The ModUp of key switching at depth: splits c1 (coefficient form)
+        // into the digits of the level and extends them to P * Q_l (only
+        // the first NTT stage without last_stage).
+        __host__ void decompose_ntt_bgv(const Data64* c1, Data64* digits,
+                                        int depth, bool last_stage,
+                                        cudaStream_t stream);
+
+        // Products of the digits with the key, summed (2 x (Q_l + P) limbs).
+        __host__ void multiply_accumulate_bgv(const Data64* digits,
+                                              bool digits_complete,
+                                              const Data64* key, Data64* output,
+                                              int depth, cudaStream_t stream);
+
+        // ModDown of BGV of the key switched accumulator at depth, plus ct
+        // (with ct2 the product ct * ct2) for the first ct_components
+        // components; see divide_round_lastq_ntt.
+        __host__ void mod_down_bgv(const Data64* accumulator, const Data64* ct,
+                                   const Data64* ct2, Data64* output, int depth,
+                                   int ct_components, int galois_elt_inverse,
+                                   cudaStream_t stream);
+
+        // The digits of c1 of a ciphertext in P * Q_l, NTT form: the part of
+        // a Galois automorphism that automorphisms of one ciphertext share.
+        struct GaloisDecomposition
+        {
+            /// Digits of c1 in the NTT domain, or after the first NTT stage.
+            DeviceVector<Data64> digits;
+            /// The digits are in the NTT domain.
+            bool complete;
+        };
+
+        __host__ GaloisDecomposition
+        decompose_for_galois(const Ciphertext<Scheme::BGV>& input1,
+                             cudaStream_t stream, bool complete = true);
+
+        // Applies the automorphism of galois_elt (galois_elt_zero for the
+        // column rotation) to input1, given its decomposition.
+        __host__ void
+        apply_galois_decomposed(const Ciphertext<Scheme::BGV>& input1,
+                                GaloisDecomposition& decomposition,
+                                Ciphertext<Scheme::BGV>& output,
+                                const Galoiskey<Scheme::BGV>& galois_key,
+                                int galois_elt, cudaStream_t stream);
+
+        // Whether galois_key has a key for galois_elt.
+        bool has_galois_key(const Galoiskey<Scheme::BGV>& galois_key,
+                            int galois_elt) const;
+
+        // Checks a two component ciphertext of the context for rotations and
+        // key switching.
+        void
+        validate_rotation_input(const Ciphertext<Scheme::BGV>& input1) const;
+
         // Correction factor and the factors of the two operands, so that
         // factor1 * correction_factor1 = factor2 * correction_factor2 =
         // correction factor (mod t), with small centered factors.

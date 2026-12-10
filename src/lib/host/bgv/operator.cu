@@ -5,6 +5,7 @@
 // Developer: Alişah Özcan
 
 #include <heongpu/host/bgv/operator.cuh>
+#include <cmath>
 
 namespace heongpu
 {
@@ -650,6 +651,816 @@ namespace heongpu
                         output_.plain_size_ = context_->n * context_->Q_size;
                         output_.in_ntt_domain_ = true;
                         output_.plaintext_generated_ = true;
+
+                        output_.memory_set(std::move(output_memory));
+                    },
+                    options);
+            },
+            options, (&input1 == &output));
+    }
+
+    __host__ void
+    HEOperator<Scheme::BGV>::decompose_ntt_bgv(const Data64* c1, Data64* digits,
+                                               int depth, bool last_stage,
+                                               cudaStream_t stream)
+    {
+        const int count = context_->Q_size - depth;
+        const int rns_count = context_->Q_prime_size - depth;
+        const int d = context_->d_leveled->operator[](depth);
+
+        DecompositionTables tables;
+        if (context_->P_size > 1)
+        {
+            tables.base_change_matrix =
+                context_->base_change_matrix_D_to_Qtilda_leveled->at(depth)
+                    .data();
+            tables.base_change_matrix_shoup =
+                context_->base_change_matrix_D_to_Qtilda_leveled_shoup
+                    ->at(depth)
+                    .data();
+            tables.Mi_inv =
+                context_->Mi_inv_D_to_Qtilda_leveled->at(depth).data();
+            tables.prod = context_->prod_D_to_Qtilda_leveled->at(depth).data();
+            tables.prod_shoup =
+                context_->prod_D_to_Qtilda_leveled_shoup->at(depth).data();
+            tables.I_j = context_->I_j_leveled->at(depth).data();
+            tables.I_location = context_->I_location_leveled->at(depth).data();
+        }
+        decompose_ntt(c1, digits, context_->ntt_table_->data(),
+                      context_->modulus_->data(), tables, d, count, rns_count,
+                      depth, last_stage, context_->n_power, stream);
+    }
+
+    __host__ void HEOperator<Scheme::BGV>::multiply_accumulate_bgv(
+        const Data64* digits, bool digits_complete, const Data64* key,
+        Data64* output, int depth, cudaStream_t stream)
+    {
+        const int first_rns_count = context_->Q_prime_size;
+        const int rns_count = context_->Q_prime_size - depth;
+        const int count = context_->Q_size - depth;
+        const int d = context_->d_leveled->operator[](depth);
+
+        if (!digits_complete)
+        {
+            keyswitch_multiply_accumulate_ntt(
+                digits, key, output, context_->ntt_table_->data(),
+                context_->intt_table_->data(), context_->modulus_->data(), d,
+                count, rns_count, depth, first_rns_count, false, false,
+                context_->n_power, stream);
+            return;
+        }
+
+        keyswitch_multiply_accumulate_leveled_kernel<<<
+            dim3((context_->n >> 8), rns_count, 1), 256, 0, stream>>>(
+            const_cast<Data64*>(digits), key, output,
+            context_->modulus_->data(), first_rns_count, count, rns_count,
+            d / 4, d % 4, depth, context_->n_power);
+        HEONGPU_CUDA_CHECK(cudaGetLastError());
+    }
+
+    __host__ void HEOperator<Scheme::BGV>::mod_down_bgv(
+        const Data64* accumulator, const Data64* ct, const Data64* ct2,
+        Data64* output, int depth, int ct_components, int galois_elt_inverse,
+        cudaStream_t stream)
+    {
+        const int count = context_->Q_size - depth;
+        const int rns_count = context_->Q_prime_size - depth;
+
+        DeviceVector<Data64> temp(2 * context_->n * rns_count, stream);
+        divide_round_lastq_ntt(
+            accumulator, nullptr, ct, ct2, output, temp.data(),
+            context_->ntt_table_->data(), context_->intt_table_->data(),
+            context_->modulus_->data(), context_->n_t_inverse_->data(),
+            context_->half_p_->data(), context_->half_mod_->data(),
+            context_->last_q_modinv_->data(), context_->Q_size,
+            context_->P_size, context_->Q_prime_size, count, rns_count,
+            ct_components, galois_elt_inverse, context_->n_power, stream,
+            context_->plain_modulus_.value);
+    }
+
+    __host__ void
+    HEOperator<Scheme::BGV>::multiply(const Ciphertext<Scheme::BGV>& input1,
+                                      const Ciphertext<Scheme::BGV>& input2,
+                                      Ciphertext<Scheme::BGV>& output,
+                                      const ExecutionOptions& options)
+    {
+        input1.validate_context(context_);
+        input2.validate_context(context_);
+
+        if (input1.relinearization_required_ ||
+            input2.relinearization_required_)
+        {
+            throw std::invalid_argument(
+                "Ciphertexts can not be multiplied because of the "
+                "non-linear part! Please use relinearization operation!");
+        }
+
+        if (input1.depth_ != input2.depth_)
+        {
+            throw LevelMismatchError(error_message(
+                "Ciphertexts leveled are not equal (depth ", input1.depth_,
+                " and ", input2.depth_,
+                ")! Use mod_switch or mod_drop to bring both operands to the "
+                "same depth."));
+        }
+
+        const int depth = input1.depth_;
+        const int count = context_->Q_size - depth;
+
+        if (input1.memory_size() < (2 * context_->n * count) ||
+            input2.memory_size() < (2 * context_->n * count))
+        {
+            throw ParameterError(error_message(
+                "Invalid Ciphertexts size! Expected at least ",
+                (2 * context_->n * count), " coefficients per ciphertext, got ",
+                input1.memory_size(), " and ", input2.memory_size(), "."));
+        }
+
+        const Data64 correction_factor = OPERATOR64::mult(
+            input1.correction_factor_, input2.correction_factor_,
+            context_->plain_modulus_);
+
+        input_storage_manager(
+            input1,
+            [&](Ciphertext<Scheme::BGV>& input1_)
+            {
+                input_storage_manager(
+                    input2,
+                    [&](Ciphertext<Scheme::BGV>& input2_)
+                    {
+                        output_storage_manager(
+                            output,
+                            [&](Ciphertext<Scheme::BGV>& output_)
+                            {
+                                DeviceVector<Data64> output_memory(
+                                    (3 * context_->n * count), options.stream_);
+
+                                cross_multiplication<<<
+                                    dim3((context_->n >> 8), count, 1), 256, 0,
+                                    options.stream_>>>(
+                                    input1_.data(), input2_.data(),
+                                    output_memory.data(),
+                                    context_->modulus_->data(),
+                                    context_->n_power, count);
+                                HEONGPU_CUDA_CHECK(cudaGetLastError());
+
+                                output_.scheme_ = context_->scheme_;
+                                output_.context_id_ = context_->context_id_;
+                                output_.ring_size_ = context_->n;
+                                output_.coeff_modulus_count_ = context_->Q_size;
+                                output_.cipher_size_ = 3;
+                                output_.depth_ = depth;
+                                output_.in_ntt_domain_ = true;
+                                output_.correction_factor_ = correction_factor;
+                                output_.relinearization_required_ = true;
+                                output_.ciphertext_generated_ = true;
+
+                                output_.memory_set(std::move(output_memory));
+                            },
+                            options);
+                    },
+                    options, (&input2 == &output));
+            },
+            options, (&input1 == &output));
+    }
+
+    __host__ void HEOperator<Scheme::BGV>::relinearize_inplace(
+        Ciphertext<Scheme::BGV>& input1, const Relinkey<Scheme::BGV>& relin_key,
+        const ExecutionOptions& options)
+    {
+        input1.validate_context(context_);
+        relin_key.validate_context(context_);
+
+        if (!input1.relinearization_required_)
+        {
+            throw std::invalid_argument(
+                "Ciphertexts can not use relinearization, since no "
+                "non-linear part!");
+        }
+
+        const int depth = input1.depth_;
+        const int count = context_->Q_size - depth;
+        const int rns_count = context_->Q_prime_size - depth;
+
+        if (input1.memory_size() < (3 * context_->n * count))
+        {
+            throw ParameterError(
+                error_message("Invalid Ciphertexts size! Expected at least ",
+                              (3 * context_->n * count), " coefficients, got ",
+                              input1.memory_size(), "."));
+        }
+
+        input_storage_manager(
+            input1,
+            [&](Ciphertext<Scheme::BGV>& input1_)
+            {
+                const cudaStream_t stream = options.stream_;
+                const int d = context_->d_leveled->operator[](depth);
+                DeviceVector<Data64> temp((context_->n * count) +
+                                              (context_->n * d * rns_count) +
+                                              (2 * context_->n * rns_count),
+                                          stream);
+                Data64* c2 = temp.data();
+                Data64* digits = c2 + (context_->n * count);
+                Data64* accumulator = digits + (context_->n * d * rns_count);
+
+                // c2 in coefficient form; c0 and c1 stay in the NTT domain.
+                gpuntt::ntt_rns_configuration<Data64> cfg_intt = {
+                    .n_power = context_->n_power,
+                    .ntt_type = gpuntt::INVERSE,
+                    .ntt_layout = gpuntt::PerPolynomial,
+                    .reduction_poly = gpuntt::ReductionPolynomial::X_N_plus,
+                    .mod_inverse = context_->n_inverse_->data(),
+                    .stream = stream};
+                gpuntt::GPU_INTT(
+                    input1_.data() + (count << (context_->n_power + 1)), c2,
+                    context_->intt_table_->data(), context_->modulus_->data(),
+                    cfg_intt, count, count);
+
+                decompose_ntt_bgv(c2, digits, depth, false, stream);
+
+                std::optional<DeviceVector<Data64>> key_copy;
+                if (relin_key.storage_type_ != storage_type::device)
+                {
+                    key_copy.emplace(relin_key.host_location_, stream);
+                }
+                multiply_accumulate_bgv(digits, false,
+                                        key_copy ? key_copy->data()
+                                                 : relin_key.data(),
+                                        accumulator, depth, stream);
+
+                DeviceVector<Data64> output_memory(2 * context_->n * count,
+                                                   stream);
+                mod_down_bgv(accumulator, input1_.data(), nullptr,
+                             output_memory.data(), depth, 2, 0, stream);
+
+                input1_.memory_set(std::move(output_memory));
+                input1_.cipher_size_ = 2;
+                input1_.relinearization_required_ = false;
+            },
+            options, true);
+    }
+
+    __host__ void HEOperator<Scheme::BGV>::multiply_relinearize(
+        const Ciphertext<Scheme::BGV>& input1,
+        const Ciphertext<Scheme::BGV>& input2, Ciphertext<Scheme::BGV>& output,
+        const Relinkey<Scheme::BGV>& relin_key, const ExecutionOptions& options)
+    {
+        input1.validate_context(context_);
+        input2.validate_context(context_);
+        relin_key.validate_context(context_);
+
+        if (input1.relinearization_required_ ||
+            input2.relinearization_required_)
+        {
+            throw std::invalid_argument(
+                "Ciphertexts can not be multiplied because of the "
+                "non-linear part! Please use relinearization operation!");
+        }
+
+        if (input1.depth_ != input2.depth_)
+        {
+            throw LevelMismatchError(error_message(
+                "Ciphertexts leveled are not equal (depth ", input1.depth_,
+                " and ", input2.depth_,
+                ")! Use mod_switch or mod_drop to bring both operands to the "
+                "same depth."));
+        }
+
+        const int depth = input1.depth_;
+        const int count = context_->Q_size - depth;
+        const int rns_count = context_->Q_prime_size - depth;
+
+        if (input1.memory_size() < (2 * context_->n * count) ||
+            input2.memory_size() < (2 * context_->n * count))
+        {
+            throw ParameterError(error_message(
+                "Invalid Ciphertexts size! Expected at least ",
+                (2 * context_->n * count), " coefficients per ciphertext, got ",
+                input1.memory_size(), " and ", input2.memory_size(), "."));
+        }
+
+        const Data64 correction_factor = OPERATOR64::mult(
+            input1.correction_factor_, input2.correction_factor_,
+            context_->plain_modulus_);
+
+        input_storage_manager(
+            input1,
+            [&](Ciphertext<Scheme::BGV>& input1_)
+            {
+                input_storage_manager(
+                    input2,
+                    [&](Ciphertext<Scheme::BGV>& input2_)
+                    {
+                        output_storage_manager(
+                            output,
+                            [&](Ciphertext<Scheme::BGV>& output_)
+                            {
+                                const cudaStream_t stream = options.stream_;
+                                const int d =
+                                    context_->d_leveled->operator[](depth);
+                                DeviceVector<Data64> temp(
+                                    (context_->n * d * rns_count) +
+                                        (2 * context_->n * rns_count),
+                                    stream);
+                                Data64* digits = temp.data();
+                                Data64* accumulator =
+                                    digits + (context_->n * d * rns_count);
+
+                                // The c2 of the product stays in the
+                                // accumulator until MultSum.
+                                multiply_c2_intt(
+                                    input1_.data(), input2_.data(), accumulator,
+                                    context_->intt_table_->data(),
+                                    context_->modulus_->data(),
+                                    context_->n_inverse_->data(), count,
+                                    context_->n_power, stream);
+                                decompose_ntt_bgv(accumulator, digits, depth,
+                                                  false, stream);
+
+                                std::optional<DeviceVector<Data64>> key_copy;
+                                if (relin_key.storage_type_ !=
+                                    storage_type::device)
+                                {
+                                    key_copy.emplace(relin_key.host_location_,
+                                                     stream);
+                                }
+                                multiply_accumulate_bgv(
+                                    digits, false,
+                                    key_copy ? key_copy->data()
+                                             : relin_key.data(),
+                                    accumulator, depth, stream);
+
+                                // ModDown adds c0 and c1 of the product.
+                                DeviceVector<Data64> output_memory(
+                                    2 * context_->n * count, stream);
+                                mod_down_bgv(
+                                    accumulator, input1_.data(), input2_.data(),
+                                    output_memory.data(), depth, 2, 0, stream);
+
+                                output_.scheme_ = context_->scheme_;
+                                output_.context_id_ = context_->context_id_;
+                                output_.ring_size_ = context_->n;
+                                output_.coeff_modulus_count_ = context_->Q_size;
+                                output_.cipher_size_ = 2;
+                                output_.depth_ = depth;
+                                output_.in_ntt_domain_ = true;
+                                output_.correction_factor_ = correction_factor;
+                                output_.relinearization_required_ = false;
+                                output_.ciphertext_generated_ = true;
+
+                                output_.memory_set(std::move(output_memory));
+                            },
+                            options);
+                    },
+                    options, (&input2 == &output));
+            },
+            options, (&input1 == &output));
+    }
+
+    __host__ void HEOperator<Scheme::BGV>::multiply_relinearize_mod_switch(
+        const Ciphertext<Scheme::BGV>& input1,
+        const Ciphertext<Scheme::BGV>& input2, Ciphertext<Scheme::BGV>& output,
+        const Relinkey<Scheme::BGV>& relin_key, const ExecutionOptions& options)
+    {
+        if (input1.depth_ >= (context_->Q_size - 1))
+        {
+            throw LevelMismatchError(
+                "Ciphertext is at the lowest level! Its modulus can not be "
+                "switched.");
+        }
+        multiply_relinearize(input1, input2, output, relin_key, options);
+        mod_switch(output, output, options);
+    }
+
+    void HEOperator<Scheme::BGV>::validate_rotation_input(
+        const Ciphertext<Scheme::BGV>& input1) const
+    {
+        input1.validate_context(context_);
+        if (input1.relinearization_required_)
+        {
+            throw StateError("Ciphertext can not be rotated! "
+                             "Relinearize it first.");
+        }
+        const int count = context_->Q_size - input1.depth_;
+        if (input1.memory_size() < (2 * context_->n * count))
+        {
+            throw ParameterError(
+                error_message("Invalid Ciphertexts size! Expected at least ",
+                              (2 * context_->n * count), " coefficients, got ",
+                              input1.memory_size(), "."));
+        }
+    }
+
+    bool HEOperator<Scheme::BGV>::has_galois_key(
+        const Galoiskey<Scheme::BGV>& galois_key, int galois_elt) const
+    {
+        if (galois_elt == galois_key.galois_elt_zero)
+        {
+            return (galois_key.storage_type_ == storage_type::device)
+                       ? (galois_key.zero_device_location_.size() > 0)
+                       : (galois_key.zero_host_location_.size() > 0);
+        }
+        return (galois_key.storage_type_ == storage_type::device)
+                   ? (galois_key.device_location_.find(galois_elt) !=
+                      galois_key.device_location_.end())
+                   : (galois_key.host_location_.find(galois_elt) !=
+                      galois_key.host_location_.end());
+    }
+
+    __host__ HEOperator<Scheme::BGV>::GaloisDecomposition
+    HEOperator<Scheme::BGV>::decompose_for_galois(
+        const Ciphertext<Scheme::BGV>& input1, cudaStream_t stream,
+        bool complete)
+    {
+        const int depth = input1.depth_;
+        const int count = context_->Q_size - depth;
+        const int rns_count = context_->Q_prime_size - depth;
+        const int d = context_->d_leveled->operator[](depth);
+
+        GaloisDecomposition decomposition{
+            DeviceVector<Data64>(context_->n * d * rns_count, stream),
+            complete};
+
+        gpuntt::ntt_rns_configuration<Data64> cfg_intt = {
+            .n_power = context_->n_power,
+            .ntt_type = gpuntt::INVERSE,
+            .ntt_layout = gpuntt::PerPolynomial,
+            .reduction_poly = gpuntt::ReductionPolynomial::X_N_plus,
+            .mod_inverse = context_->n_inverse_->data(),
+            .stream = stream};
+
+        // c1 in coefficient form; c0 stays in the NTT domain.
+        DeviceVector<Data64> c1_coefficients(context_->n * count, stream);
+        gpuntt::GPU_INTT(const_cast<Data64*>(input1.data()) +
+                             (count << context_->n_power),
+                         c1_coefficients.data(), context_->intt_table_->data(),
+                         context_->modulus_->data(), cfg_intt, count, count);
+
+        decompose_ntt_bgv(c1_coefficients.data(), decomposition.digits.data(),
+                          depth, complete, stream);
+
+        return decomposition;
+    }
+
+    __host__ void HEOperator<Scheme::BGV>::apply_galois_decomposed(
+        const Ciphertext<Scheme::BGV>& input1,
+        GaloisDecomposition& decomposition, Ciphertext<Scheme::BGV>& output,
+        const Galoiskey<Scheme::BGV>& galois_key, int galois_elt,
+        cudaStream_t stream)
+    {
+        const int depth = input1.depth_;
+        const int count = context_->Q_size - depth;
+        const int rns_count = context_->Q_prime_size - depth;
+        const bool column = (galois_elt == galois_key.galois_elt_zero);
+
+        DeviceVector<Data64> output_memory(2 * context_->n * count, stream);
+        DeviceVector<Data64> key_switched(2 * context_->n * rns_count, stream);
+
+        std::optional<DeviceVector<Data64>> key_copy;
+        const Data64* key;
+        if (galois_key.storage_type_ != storage_type::device)
+        {
+            key_copy.emplace(column ? galois_key.zero_host_location_
+                                    : galois_key.host_location_.at(galois_elt),
+                             stream);
+            key = key_copy->data();
+        }
+        else
+        {
+            key = column ? galois_key.c_data()
+                         : galois_key.device_location_.at(galois_elt).data();
+        }
+        multiply_accumulate_bgv(decomposition.digits.data(),
+                                decomposition.complete, key,
+                                key_switched.data(), depth, stream);
+
+        // ModDown, c0 and the automorphism in one pass.
+        mod_down_bgv(key_switched.data(), input1.data(), nullptr,
+                     output_memory.data(), depth, 1,
+                     galois_elt_inverse(galois_elt, context_->n), stream);
+
+        // Read before output is replaced, as output can be input1.
+        const Data64 correction_factor = input1.correction_factor_;
+
+        output.memory_set(std::move(output_memory));
+
+        output.scheme_ = context_->scheme_;
+        output.context_id_ = context_->context_id_;
+        output.ring_size_ = context_->n;
+        output.coeff_modulus_count_ = context_->Q_size;
+        output.cipher_size_ = 2;
+        output.depth_ = depth;
+        output.in_ntt_domain_ = true;
+        output.correction_factor_ = correction_factor;
+        output.relinearization_required_ = false;
+        output.ciphertext_generated_ = true;
+    }
+
+    __host__ void HEOperator<Scheme::BGV>::apply_galois(
+        const Ciphertext<Scheme::BGV>& input1, Ciphertext<Scheme::BGV>& output,
+        const Galoiskey<Scheme::BGV>& galois_key, int galois_elt,
+        const ExecutionOptions& options)
+    {
+        validate_rotation_input(input1);
+        galois_key.validate_context(context_);
+
+        if (!has_galois_key(galois_key, galois_elt))
+        {
+            throw KeyNotFoundError(error_message(
+                "Galois key not present for Galois element ", galois_elt,
+                "! Generate the Galoiskey with this element."));
+        }
+
+        input_storage_manager(
+            input1,
+            [&](Ciphertext<Scheme::BGV>& input1_)
+            {
+                output_storage_manager(
+                    output,
+                    [&](Ciphertext<Scheme::BGV>& output_)
+                    {
+                        GaloisDecomposition decomposition =
+                            decompose_for_galois(input1_, options.stream_,
+                                                 false);
+                        apply_galois_decomposed(input1_, decomposition, output_,
+                                                galois_key, galois_elt,
+                                                options.stream_);
+                    },
+                    options);
+            },
+            options, (&input1 == &output));
+    }
+
+    __host__ void HEOperator<Scheme::BGV>::rotate_rows(
+        const Ciphertext<Scheme::BGV>& input1, Ciphertext<Scheme::BGV>& output,
+        const Galoiskey<Scheme::BGV>& galois_key, int shift,
+        const ExecutionOptions& options)
+    {
+        validate_rotation_input(input1);
+        galois_key.validate_context(context_);
+
+        // Rotating by a multiple of the row size gives the input.
+        shift %= (context_->n >> 1);
+        if (shift == 0)
+        {
+            if (&input1 != &output)
+            {
+                output = input1;
+            }
+            return;
+        }
+
+        std::vector<int> galois_elts;
+        const int galois_elt =
+            steps_to_galois_elt(shift, context_->n, galois_key.group_order_);
+        if (has_galois_key(galois_key, galois_elt))
+        {
+            galois_elts.push_back(galois_elt);
+        }
+        else
+        {
+            // The power of two steps of shift.
+            int shift_num = std::abs(shift);
+            const int negative = (shift < 0) ? -1 : 1;
+            while (shift_num != 0)
+            {
+                const int power_2 = 1 << int(log2(shift_num));
+                shift_num -= power_2;
+                const int step = power_2 * negative;
+                if (galois_key.galois_elt.find(step) ==
+                    galois_key.galois_elt.end())
+                {
+                    throw KeyNotFoundError(error_message(
+                        "Galois key not present for rotation step ", step,
+                        " (needed for shift ", shift,
+                        ")! Generate the Galoiskey with this shift."));
+                }
+                galois_elts.push_back(galois_key.galois_elt.at(step));
+            }
+        }
+
+        input_storage_manager(
+            input1,
+            [&](Ciphertext<Scheme::BGV>& input1_)
+            {
+                output_storage_manager(
+                    output,
+                    [&](Ciphertext<Scheme::BGV>& output_)
+                    {
+                        const Ciphertext<Scheme::BGV>* current = &input1_;
+                        for (int element : galois_elts)
+                        {
+                            GaloisDecomposition decomposition =
+                                decompose_for_galois(*current, options.stream_,
+                                                     false);
+                            apply_galois_decomposed(*current, decomposition,
+                                                    output_, galois_key,
+                                                    element, options.stream_);
+                            current = &output_;
+                        }
+                    },
+                    options);
+            },
+            options, (&input1 == &output));
+    }
+
+    __host__ void HEOperator<Scheme::BGV>::rotate_columns(
+        const Ciphertext<Scheme::BGV>& input1, Ciphertext<Scheme::BGV>& output,
+        const Galoiskey<Scheme::BGV>& galois_key,
+        const ExecutionOptions& options)
+    {
+        apply_galois(input1, output, galois_key, galois_key.galois_elt_zero,
+                     options);
+    }
+
+    __host__ std::vector<Ciphertext<Scheme::BGV>>
+    HEOperator<Scheme::BGV>::rotate_rows_hoisted(
+        const Ciphertext<Scheme::BGV>& input1,
+        const Galoiskey<Scheme::BGV>& galois_key,
+        const std::vector<int>& shifts, const ExecutionOptions& options)
+    {
+        validate_rotation_input(input1);
+        galois_key.validate_context(context_);
+
+        std::vector<Ciphertext<Scheme::BGV>> results;
+        results.reserve(shifts.size());
+        input_storage_manager(
+            input1,
+            [&](Ciphertext<Scheme::BGV>& input1_)
+            {
+                std::optional<GaloisDecomposition> decomposition;
+                for (int shift : shifts)
+                {
+                    Ciphertext<Scheme::BGV> output(context_, options);
+                    // Rotating by a multiple of the row size gives the input.
+                    shift %= (context_->n >> 1);
+                    const int galois_elt =
+                        (shift == 0)
+                            ? 0
+                            : steps_to_galois_elt(shift, context_->n,
+                                                  galois_key.group_order_);
+                    if (shift == 0)
+                    {
+                        output = input1;
+                    }
+                    else if (has_galois_key(galois_key, galois_elt))
+                    {
+                        if (!decomposition)
+                        {
+                            decomposition =
+                                decompose_for_galois(input1_, options.stream_);
+                        }
+                        output_storage_manager(
+                            output,
+                            [&](Ciphertext<Scheme::BGV>& output_)
+                            {
+                                apply_galois_decomposed(
+                                    input1_, *decomposition, output_,
+                                    galois_key, galois_elt, options.stream_);
+                            },
+                            options);
+                    }
+                    else
+                    {
+                        rotate_rows(input1_, output, galois_key, shift,
+                                    options);
+                    }
+                    results.push_back(std::move(output));
+                }
+            },
+            options, false);
+        return results;
+    }
+
+    __host__ void
+    HEOperator<Scheme::BGV>::keyswitch(const Ciphertext<Scheme::BGV>& input1,
+                                       Ciphertext<Scheme::BGV>& output,
+                                       const Switchkey<Scheme::BGV>& switch_key,
+                                       const ExecutionOptions& options)
+    {
+        validate_rotation_input(input1);
+        switch_key.validate_context(context_);
+
+        input_storage_manager(
+            input1,
+            [&](Ciphertext<Scheme::BGV>& input1_)
+            {
+                output_storage_manager(
+                    output,
+                    [&](Ciphertext<Scheme::BGV>& output_)
+                    {
+                        const cudaStream_t stream = options.stream_;
+                        const int depth = input1_.depth_;
+                        const int count = context_->Q_size - depth;
+                        const int rns_count = context_->Q_prime_size - depth;
+
+                        GaloisDecomposition decomposition =
+                            decompose_for_galois(input1_, stream, false);
+
+                        std::optional<DeviceVector<Data64>> key_copy;
+                        if (switch_key.storage_type_ != storage_type::device)
+                        {
+                            key_copy.emplace(switch_key.host_location_, stream);
+                        }
+                        DeviceVector<Data64> key_switched(
+                            2 * context_->n * rns_count, stream);
+                        multiply_accumulate_bgv(
+                            decomposition.digits.data(), false,
+                            key_copy ? key_copy->data() : switch_key.data(),
+                            key_switched.data(), depth, stream);
+
+                        DeviceVector<Data64> output_memory(
+                            2 * context_->n * count, stream);
+                        mod_down_bgv(key_switched.data(), input1_.data(),
+                                     nullptr, output_memory.data(), depth, 1, 0,
+                                     stream);
+
+                        const Data64 correction_factor =
+                            input1_.correction_factor_;
+
+                        output_.scheme_ = context_->scheme_;
+                        output_.context_id_ = context_->context_id_;
+                        output_.ring_size_ = context_->n;
+                        output_.coeff_modulus_count_ = context_->Q_size;
+                        output_.cipher_size_ = 2;
+                        output_.depth_ = depth;
+                        output_.in_ntt_domain_ = true;
+                        output_.correction_factor_ = correction_factor;
+                        output_.relinearization_required_ = false;
+                        output_.ciphertext_generated_ = true;
+
+                        output_.memory_set(std::move(output_memory));
+                    },
+                    options);
+            },
+            options, (&input1 == &output));
+    }
+
+    __host__ void HEOperator<Scheme::BGV>::multiply_power_of_X(
+        const Ciphertext<Scheme::BGV>& input1, Ciphertext<Scheme::BGV>& output,
+        int index, const ExecutionOptions& options)
+    {
+        input1.validate_context(context_);
+
+        const int n = context_->n;
+        if (index < 0 || index >= 2 * n)
+        {
+            throw ParameterError(error_message(
+                "Invalid index ", index, "! Expected 0 to ", 2 * n - 1, "."));
+        }
+
+        const int cipher_size = input1.relinearization_required_ ? 3 : 2;
+        const int depth = input1.depth_;
+        const int count = context_->Q_size - depth;
+
+        // X^index as a plaintext polynomial: X^(index - N) = -X^index.
+        std::vector<Data64> monomial(n, 0);
+        monomial[index % n] =
+            (index < n) ? 1 : context_->plain_modulus_.value - 1;
+
+        input_storage_manager(
+            input1,
+            [&](Ciphertext<Scheme::BGV>& input1_)
+            {
+                output_storage_manager(
+                    output,
+                    [&](Ciphertext<Scheme::BGV>& output_)
+                    {
+                        const cudaStream_t stream = options.stream_;
+                        DeviceVector<Data64> monomial_device(monomial, stream);
+                        DeviceVector<Data64> lifted(n * count, stream);
+                        plain_lift_ntt(monomial_device.data(), 1, lifted.data(),
+                                       context_->ntt_table_->data(),
+                                       context_->modulus_->data(),
+                                       context_->plain_modulus_, count,
+                                       context_->n_power, stream);
+
+                        DeviceVector<Data64> output_memory(
+                            cipher_size * n * count, stream);
+                        cipherplain_kernel<<<dim3((n >> 8), count, cipher_size),
+                                             256, 0, stream>>>(
+                            input1_.data(), lifted.data(), output_memory.data(),
+                            context_->modulus_->data(), context_->n_power,
+                            count);
+                        HEONGPU_CUDA_CHECK(cudaGetLastError());
+
+                        const Data64 correction_factor =
+                            input1_.correction_factor_;
+                        const bool relinearization_required =
+                            input1_.relinearization_required_;
+
+                        output_.scheme_ = context_->scheme_;
+                        output_.context_id_ = context_->context_id_;
+                        output_.ring_size_ = context_->n;
+                        output_.coeff_modulus_count_ = context_->Q_size;
+                        output_.cipher_size_ = cipher_size;
+                        output_.depth_ = depth;
+                        output_.in_ntt_domain_ = true;
+                        output_.correction_factor_ = correction_factor;
+                        output_.relinearization_required_ =
+                            relinearization_required;
+                        output_.ciphertext_generated_ = true;
 
                         output_.memory_set(std::move(output_memory));
                     },

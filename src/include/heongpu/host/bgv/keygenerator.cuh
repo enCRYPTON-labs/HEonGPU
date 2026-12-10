@@ -12,13 +12,15 @@
 #include <heongpu/host/bgv/context.cuh>
 #include <heongpu/host/bgv/secretkey.cuh>
 #include <heongpu/host/bgv/publickey.cuh>
+#include <heongpu/host/bgv/evaluationkey.cuh>
 
 namespace heongpu
 {
 
     /**
-     * @brief HEKeyGenerator generates the keys of BGV: secret keys and public
-     * keys. The errors of the keys are multiples of the plaintext modulus t.
+     * @brief HEKeyGenerator generates the keys of BGV: secret keys, public
+     * keys, relinearization, Galois and switch keys. The errors of the keys
+     * are multiples of the plaintext modulus t.
      */
     template <> class HEKeyGenerator<Scheme::BGV>
     {
@@ -58,6 +60,54 @@ namespace heongpu
             Publickey<Scheme::BGV>& pk, const Secretkey<Scheme::BGV>& sk,
             const ExecutionOptions& options = ExecutionOptions());
 
+        /**
+         * @brief Generates a relinearization key using a secret key.
+         *
+         * @param rk Reference to the Relinkey object where the generated
+         * relinearization key will be stored.
+         * @param sk Reference to the Secretkey object used to generate the
+         * relinearization key.
+         */
+        __host__ void
+        generate_relin_key(Relinkey<Scheme::BGV>& rk,
+                           const Secretkey<Scheme::BGV>& sk,
+                           const ExecutionOptions& options = ExecutionOptions())
+        {
+            generate_bgv_relin_key(rk, sk, options);
+        }
+
+        /**
+         * @brief Generates a Galois key using a secret key.
+         *
+         * @param gk Reference to the Galoiskey object where the generated
+         * Galois key will be stored.
+         * @param sk Reference to the Secretkey object used to generate the
+         * Galois key.
+         */
+        __host__ void generate_galois_key(
+            Galoiskey<Scheme::BGV>& gk, const Secretkey<Scheme::BGV>& sk,
+            const ExecutionOptions& options = ExecutionOptions())
+        {
+            generate_bgv_galois_key(gk, sk, options);
+        }
+
+        /**
+         * @brief Generates a switch key for key switching between two secret
+         * keys.
+         *
+         * @param swk Reference to the Switchkey object where the generated
+         * switch key will be stored.
+         * @param new_sk Reference to the new Secretkey object to switch to.
+         * @param old_sk Reference to the old Secretkey object to switch from.
+         */
+        __host__ void generate_switch_key(
+            Switchkey<Scheme::BGV>& swk, const Secretkey<Scheme::BGV>& new_sk,
+            const Secretkey<Scheme::BGV>& old_sk,
+            const ExecutionOptions& options = ExecutionOptions())
+        {
+            generate_bgv_switch_key(swk, new_sk, old_sk, options);
+        }
+
         HEKeyGenerator() = delete;
         HEKeyGenerator(const HEKeyGenerator& copy) = delete;
         HEKeyGenerator(HEKeyGenerator&& source) = delete;
@@ -89,6 +139,58 @@ namespace heongpu
             generate_public_key(output, sk, options);
             return output;
         }
+
+        /**
+         * @brief Returns a new Relinkey of sk; see generate_relin_key.
+         */
+        __host__ Relinkey<Scheme::BGV>
+        relin_key(const Secretkey<Scheme::BGV>& sk,
+                  const ExecutionOptions& options = ExecutionOptions())
+        {
+            Relinkey<Scheme::BGV> output(context_);
+            generate_relin_key(output, sk, options);
+            return output;
+        }
+
+        /**
+         * @brief Returns a new Galoiskey of sk; see generate_galois_key.
+         */
+        __host__ Galoiskey<Scheme::BGV>
+        galois_key(const Secretkey<Scheme::BGV>& sk,
+                   const ExecutionOptions& options = ExecutionOptions())
+        {
+            Galoiskey<Scheme::BGV> output(context_);
+            generate_galois_key(output, sk, options);
+            return output;
+        }
+
+        /**
+         * @brief Returns a new Galoiskey of sk for the given shifts; see
+         * generate_galois_key.
+         */
+        __host__ Galoiskey<Scheme::BGV>
+        galois_key(const Secretkey<Scheme::BGV>& sk, std::vector<int>& shifts,
+                   const ExecutionOptions& options = ExecutionOptions())
+        {
+            Galoiskey<Scheme::BGV> output(context_, shifts);
+            generate_galois_key(output, sk, options);
+            return output;
+        }
+
+      private:
+        __host__ void generate_bgv_relin_key(Relinkey<Scheme::BGV>& rk,
+                                             const Secretkey<Scheme::BGV>& sk,
+                                             const ExecutionOptions& options);
+
+        __host__ void generate_bgv_galois_key(Galoiskey<Scheme::BGV>& gk,
+                                              const Secretkey<Scheme::BGV>& sk,
+                                              const ExecutionOptions& options);
+
+        __host__ void
+        generate_bgv_switch_key(Switchkey<Scheme::BGV>& swk,
+                                const Secretkey<Scheme::BGV>& new_sk,
+                                const Secretkey<Scheme::BGV>& old_sk,
+                                const ExecutionOptions& options);
 
       private:
         HEContext<Scheme::BGV> context_;

@@ -27,6 +27,7 @@
 #include <heongpu/host/bgv/publickey.cuh>
 #include <heongpu/host/bgv/plaintext.cuh>
 #include <heongpu/host/bgv/ciphertext.cuh>
+#include <heongpu/host/bgv/evaluationkey.cuh>
 #include <heongpu/host/bgv/encoder.cuh>
 #include <heongpu/host/bgv/keygenerator.cuh>
 #include <heongpu/host/bgv/encryptor.cuh>
