@@ -926,13 +926,16 @@ namespace heongpu
     // (coefficient form, layout of the input) adds error_i * V_i. With
     // OnePrime the term is t_i = [x + half]_{q_i} - half_mod_i - error_i and
     // the divide kernel computes (input_i - t_i) * inverse_i instead. With
-    // term_scale != 0 the term is multiplied by term_scale (BGV).
+    // term_scale != 0 the term is multiplied by term_scale (BGV), and with
+    // message (BGV, n values modulo t = term_scale) its centered lift is
+    // added to the term of component 0.
     template <int LogN, bool OnePrime>
     __global__ void divide_round_lastq_ntt_convert_kernel(
         const Data64* rounded, const Data64* error, Data64* output,
         const Data64* ntt_table, Modulus64* modulus, const Data64* half_mod,
         const Data64* inverse, int dropped_count, int location_step, int count,
-        int stride, bool limb_major, Data64 term_scale)
+        int stride, bool limb_major, Data64 term_scale, const Data64* message,
+        int dropped_first)
     {
         using NTT = FusedNTT<LogN>;
         using Stage = typename NTT::ForwardFirst;
@@ -988,6 +991,25 @@ namespace heongpu
             if (term_scale != 0)
             {
                 value = OPERATOR_GPU_64::mult(value, term_scale, q);
+                if (message && component == 0)
+                {
+                    // In the NTT, (input - t * term) * V or input * V +
+                    // t * term gets the lifted message added; with OnePrime
+                    // the divide kernel multiplies by V, so the message is
+                    // subtracted as a multiple of the dropped prime.
+                    const Data64 m = message[j];
+                    Data64 lifted = (m > (term_scale >> 1))
+                                        ? q.value - (term_scale - m)
+                                        : m;
+                    if constexpr (OnePrime)
+                    {
+                        const Data64 p = OPERATOR_GPU_64::reduce_forced(
+                            modulus[dropped_first].value, q);
+                        lifted = OPERATOR_GPU_64::sub(
+                            0, OPERATOR_GPU_64::mult(lifted, p, q), q);
+                    }
+                    value = OPERATOR_GPU_64::add(value, lifted, q);
+                }
             }
             shared_memory[entries.position[e]] = value;
         }
@@ -1433,7 +1455,7 @@ namespace heongpu
         const Data64* inverse, int dropped_first, int dropped_count,
         int location_step, int count, int stride, int ct_components,
         int galois_elt_inverse, int n_power, cudaStream_t stream,
-        Data64 plain_modulus)
+        Data64 plain_modulus, const Data64* message)
     {
         if (dropped_count < 1 || dropped_count > kMaxDroppedPrimes)
         {
@@ -1479,7 +1501,7 @@ namespace heongpu
                         2 * count, stream, dropped, error, converted, ntt_table,
                         modulus, half_mod, inverse, dropped_count,
                         location_step, count, stride, ct2 != nullptr,
-                        plain_modulus);
+                        plain_modulus, message, dropped_first);
                     HEONGPU_CUDA_CHECK(cudaGetLastError());
 
                     if (galois_elt_inverse != 0)

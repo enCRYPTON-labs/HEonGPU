@@ -142,7 +142,7 @@ namespace heongpu
         const Data64* ntt_table, const Data64* intt_table, Modulus64* modulus,
         const Data64* n_inverse, const Data64* half, const Data64* half_mod,
         const Data64* inverse, int count, int q_size, int p_size, int n_power,
-        cudaStream_t stream, Data64 plain_modulus)
+        cudaStream_t stream, Data64 plain_modulus, const Data64* message)
     {
         const int extended = q_size + p_size;
         Data64* pk_u = temp;
@@ -164,11 +164,11 @@ namespace heongpu
                                HEONGPU_CUDA_CHECK(cudaGetLastError());
                            });
 
-        divide_round_lastq_ntt(pk_u, error, plaintext, nullptr, output,
-                               mod_down, ntt_table, intt_table, modulus,
-                               n_inverse, half, half_mod, inverse, q_size,
-                               p_size, extended, count, extended, 1, 0, n_power,
-                               stream, plain_modulus);
+        divide_round_lastq_ntt(
+            pk_u, error, plaintext, nullptr, output, mod_down, ntt_table,
+            intt_table, modulus, n_inverse, half, half_mod, inverse, q_size,
+            p_size, extended, count, extended, plaintext ? 1 : 0, 0, n_power,
+            stream, plain_modulus, message);
     }
 
     void public_key_encryption_intt(

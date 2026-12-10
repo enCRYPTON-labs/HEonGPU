@@ -49,14 +49,9 @@ namespace heongpu
 
         DeviceVector<Data64> output_memory((2 * n * Q_size), stream);
 
-        DeviceVector<Data64> gpu_space((3 * Q_prime_size + Q_size) * n, stream);
+        DeviceVector<Data64> gpu_space(3 * Q_prime_size * n, stream);
         Data64* u_poly = gpu_space.data();
         Data64* error_poly = u_poly + (Q_prime_size * n);
-        Data64* plain_ntt = error_poly + (2 * Q_prime_size * n);
-
-        plain_lift_ntt(plaintext.data(), 1, plain_ntt, ctx->ntt_table_->data(),
-                       ctx->modulus_->data(), ctx->plain_modulus_, Q_size,
-                       n_power, stream);
 
         RandomNumberGenerator::instance()
             .modular_ternary_random_number_generation(
@@ -68,16 +63,18 @@ namespace heongpu
                 error_std_dev, error_poly, ctx->modulus_->data(), n_power,
                 Q_prime_size, 2, stream);
 
-        // u * pk + t * e divided by P with the ModDown of BGV, plus m.
+        // u * pk + t * e divided by P with the ModDown of BGV, plus m lifted
+        // in the same pass.
         DeviceVector<Data64> temp(2 * n * (Q_prime_size + Q_size + P_size),
                                   stream);
         public_key_encryption_ntt(
-            u_poly, error_poly, public_key_.data(), plain_ntt,
+            u_poly, error_poly, public_key_.data(), nullptr,
             output_memory.data(), temp.data(), ctx->ntt_table_->data(),
             ctx->intt_table_->data(), ctx->modulus_->data(),
             ctx->n_t_inverse_->data(), ctx->half_p_->data(),
             ctx->half_mod_->data(), ctx->last_q_modinv_->data(), Q_size, Q_size,
-            P_size, n_power, stream, ctx->plain_modulus_.value);
+            P_size, n_power, stream, ctx->plain_modulus_.value,
+            plaintext.data());
 
         ciphertext.memory_set(std::move(output_memory));
     }

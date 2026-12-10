@@ -211,7 +211,9 @@ namespace heongpu
      * With plain_modulus t != 0 it is the ModDown of BGV, whose result is
      * t * ModDown(t^-1 * input + error): n_inverse then holds
      * n^-1 * t^-1, and the subtracted multiple of the dropped primes is
-     * divisible by t, so that the message modulo t is kept.
+     * divisible by t, so that the message modulo t is kept. message (BGV,
+     * n values modulo t, coefficient form), if given, is lifted to the
+     * centered values and added to component 0 of the result.
      */
     void divide_round_lastq_ntt(
         const Data64* input, const Data64* error, const Data64* ct,
@@ -221,7 +223,7 @@ namespace heongpu
         const Data64* inverse, int dropped_first, int dropped_count,
         int location_step, int count, int stride, int ct_components,
         int galois_elt_inverse, int n_power, cudaStream_t stream,
-        Data64 plain_modulus = 0);
+        Data64 plain_modulus = 0, const Data64* message = nullptr);
 
     /**
      * @brief divide_round_lastq_ntt without error and permutation, with ct

@@ -23,7 +23,8 @@ namespace heongpu
      * plaintext (count limbs) in component 0. output gets 2 x count limbs;
      * temp holds 2 x (Q' + count + p_size) polynomials. With plain_modulus
      * != 0 the ModDown is that of BGV (see divide_round_lastq_ntt), which
-     * gives t * error instead of error.
+     * gives t * error instead of error, and message (n values modulo t) is
+     * added instead of plaintext (nullptr then).
      */
     void public_key_encryption_ntt(
         Data64* u, const Data64* error, const Data64* public_key,
@@ -31,7 +32,8 @@ namespace heongpu
         const Data64* ntt_table, const Data64* intt_table, Modulus64* modulus,
         const Data64* n_inverse, const Data64* half, const Data64* half_mod,
         const Data64* inverse, int count, int q_size, int p_size, int n_power,
-        cudaStream_t stream, Data64 plain_modulus = 0);
+        cudaStream_t stream, Data64 plain_modulus = 0,
+        const Data64* message = nullptr);
 
     /**
      * @brief BFV public-key encryption: u (Q' limbs, coefficient form,
