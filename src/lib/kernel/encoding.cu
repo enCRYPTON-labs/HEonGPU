@@ -4,6 +4,8 @@
 // Developer: Alişah Özcan
 
 #include <heongpu/kernel/encoding.cuh>
+#include <heongpu/kernel/ntt.cuh>
+#include <heongpu/util/util.cuh>
 
 namespace heongpu
 {
@@ -277,6 +279,89 @@ namespace heongpu
             plaintext, idx, modulus, Mi_inv, Mi, upper_half_threshold,
             decryption_modulus, coeff_modulus_count, scale, two_pow_64, n_power,
             compose_shared + threadIdx.x, blockDim.x);
+    }
+
+    // [round(value)]_q, with |round(value)| < 2^128 read from the bits of the
+    // double.
+    __device__ __forceinline__ Data64 encode_rns_value(double value,
+                                                       Modulus64 q)
+    {
+        const double rounded = round(value);
+        const bool negative = signbit(rounded);
+        const Data64 bits = __double_as_longlong(fabs(rounded));
+        const int exponent = int(bits >> 52);
+        Data64 coeff[2] = {0, 0};
+        if (exponent != 0)
+        {
+            const Data64 mantissa = (bits & ((1ULL << 52) - 1)) | (1ULL << 52);
+            const int shift = exponent - 1075;
+            if (shift < 0)
+            {
+                coeff[0] = mantissa >> -shift;
+            }
+            else if (shift < 64)
+            {
+                coeff[0] = mantissa << shift;
+                coeff[1] = (shift == 0) ? 0 : mantissa >> (64 - shift);
+            }
+            else
+            {
+                coeff[1] = mantissa << (shift - 64);
+            }
+        }
+        const Data64 reduced = OPERATOR_GPU_64::reduce(coeff, q);
+        return negative ? OPERATOR_GPU_64::sub(q.value, reduced, q) : reduced;
+    }
+
+    // CKKS encoding of message (N/2 slots after the special IFFT, bit
+    // reversed order) to limb z: coefficient j < N/2 is the real part of
+    // slot j, coefficient j + N/2 the imaginary part, followed by the first
+    // NTT stage.
+    template <int LogN>
+    __global__ void
+    encode_ntt_first_kernel(const Complex64* message, Data64* output,
+                            const Data64* ntt_table, Modulus64* modulus)
+    {
+        using NTT = FusedNTT<LogN>;
+        using Stage = typename NTT::ForwardFirst;
+        Data64* shared_memory = Stage::shared_memory();
+        constexpr int half = NTT::n >> 1;
+
+        const int r = blockIdx.z;
+        const Modulus64 q = modulus[r];
+        const gpuntt::ThreadEntries entries = Stage().entries();
+#pragma unroll
+        for (int e = 0; e < gpuntt::ThreadEntries::count; e++)
+        {
+            const int j = NTT::coefficient(entries, e);
+            const int slot = __brev(j & (half - 1)) >> (33 - LogN);
+            const Complex64 value = message[slot];
+            shared_memory[entries.position[e]] =
+                encode_rns_value((j < half) ? value.real() : value.imag(), q);
+        }
+        Stage().execute(shared_memory, ntt_table + (size_t(r) << LogN), q);
+        NTT::template store<Stage>(shared_memory, output + (size_t(r) << LogN));
+    }
+
+    void encode_ckks_ntt(const Complex64* message, Data64* output,
+                         const Data64* ntt_table, Modulus64* modulus, int count,
+                         int n_power, cudaStream_t stream)
+    {
+        dispatch_ring_size(n_power,
+                           [&](auto log_n)
+                           {
+                               constexpr int LogN = decltype(log_n)::value;
+                               using NTT = FusedNTT<LogN>;
+                               launch_stage<typename NTT::ForwardFirst>(
+                                   encode_ntt_first_kernel<LogN>, count, stream,
+                                   message, output, ntt_table, modulus);
+                               HEONGPU_CUDA_CHECK(cudaGetLastError());
+
+                               launch_stage<typename NTT::ForwardLast>(
+                                   ntt_last_kernel<LogN>, count, stream, output,
+                                   ntt_table, modulus);
+                               HEONGPU_CUDA_CHECK(cudaGetLastError());
+                           });
     }
 
 } // namespace heongpu

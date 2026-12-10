@@ -4,6 +4,8 @@
 // Developer: Alişah Özcan
 
 #include <heongpu/kernel/decryption.cuh>
+#include <heongpu/kernel/ntt.cuh>
+#include <heongpu/util/util.cuh>
 
 namespace heongpu
 {
@@ -655,6 +657,256 @@ namespace heongpu
         }
 
         ct[in_index] = ct_;
+    }
+
+    // Last NTT stage of ct1 (skipped with InNTT), product with the secret
+    // key and first INTT stage (blocks z < count); with InNTT, first INTT
+    // stage of ct0 (blocks z >= count).
+    template <int LogN, bool InNTT>
+    __global__ void
+    decryption_middle_kernel(const Data64* ct0, const Data64* ct1,
+                             const Data64* secret_key, Data64* output,
+                             const Data64* ntt_table, const Data64* intt_table,
+                             Modulus64* modulus, int count)
+    {
+        using NTT = FusedNTT<LogN>;
+        using Forward = typename NTT::ForwardLast;
+        using Inverse = typename NTT::InverseFirst;
+        Data64* shared_memory = Forward::shared_memory();
+
+        const int z = blockIdx.z;
+        const int limb = z % count;
+        const Modulus64 q = modulus[limb];
+        const size_t poly = size_t(limb) << LogN;
+        const gpuntt::ThreadEntries entries = Forward().entries();
+
+        if (z < count)
+        {
+            NTT::template load<Forward>(shared_memory, ct1 + poly);
+            if constexpr (!InNTT)
+            {
+                Forward().execute(shared_memory, ntt_table + poly, q);
+            }
+#pragma unroll
+            for (int e = 0; e < gpuntt::ThreadEntries::count; e++)
+            {
+                Data64& value = shared_memory[entries.position[e]];
+                value = OPERATOR_GPU_64::mult(
+                    value, secret_key[poly + NTT::coefficient(entries, e)], q);
+            }
+            if constexpr (!InNTT)
+            {
+                __syncthreads();
+            }
+        }
+        else
+        {
+            NTT::template load<Inverse>(shared_memory, ct0 + poly);
+        }
+        Inverse().execute(shared_memory, intt_table + poly, q);
+        NTT::template store<Inverse>(shared_memory,
+                                     output + (size_t(z) << LogN));
+    }
+
+    // m = [t * (ct0 + ct1 * s) mod Q / Q] from the sums over the limbs of
+    // [t * gamma * x_i * (Q/q_i)^-1]_{q_i} * (Q/q_i) mod t and mod gamma.
+    __device__ __forceinline__ Data64 decryption_finish(
+        Data64 sum_t, Data64 sum_gamma, Modulus64 plain_mod, Modulus64 gamma,
+        Data64 mulq_inv_t, Data64 mulq_inv_gamma, Data64 inv_gamma)
+    {
+        sum_t = OPERATOR_GPU_64::mult(sum_t, mulq_inv_t, plain_mod);
+        sum_gamma = OPERATOR_GPU_64::mult(sum_gamma, mulq_inv_gamma, gamma);
+
+        Data64 result;
+        if (sum_gamma > (gamma.value >> 1))
+        {
+            const Data64 gamma_t =
+                OPERATOR_GPU_64::reduce_forced(gamma.value, plain_mod);
+            const Data64 sum_gamma_t =
+                OPERATOR_GPU_64::reduce_forced(sum_gamma, plain_mod);
+            result = OPERATOR_GPU_64::sub(gamma_t, sum_gamma_t, plain_mod);
+            result = OPERATOR_GPU_64::add(sum_t, result, plain_mod);
+        }
+        else
+        {
+            const Data64 sum_t_t =
+                OPERATOR_GPU_64::reduce_forced(sum_t, plain_mod);
+            const Data64 sum_gamma_t =
+                OPERATOR_GPU_64::reduce_forced(sum_gamma, plain_mod);
+            result = OPERATOR_GPU_64::sub(sum_t_t, sum_gamma_t, plain_mod);
+        }
+        return OPERATOR_GPU_64::mult(result, inv_gamma, plain_mod);
+    }
+
+    // Last INTT stage of ct1 * s for the limbs of group z (group_size limbs
+    // from z * group_size), plus ct0, and the sums of decryption_finish over
+    // them. One group writes the message; more groups write their sums to
+    // partial (2 x groups polynomials).
+    template <int LogN>
+    __global__ void decryption_intt_last_kernel(
+        const Data64* ct0, const Data64* product, Data64* partial,
+        Data64* plain, const Data64* intt_table, Modulus64* modulus,
+        const Data64* n_inverse, Modulus64 plain_mod, Modulus64 gamma,
+        const Data64* Qi_t, const Data64* Qi_gamma, const Data64* Qi_inverse,
+        Data64 mulq_inv_t, Data64 mulq_inv_gamma, Data64 inv_gamma, int count,
+        int group_size)
+    {
+        using NTT = FusedNTT<LogN>;
+        using Stage = typename NTT::InverseLast;
+        Data64* shared_memory = Stage::shared_memory();
+
+        const int first = blockIdx.z * group_size;
+        const int last = min(first + group_size, count);
+        const gpuntt::ThreadEntries entries = Stage().entries();
+        Data64 sum_t[gpuntt::ThreadEntries::count] = {};
+        Data64 sum_gamma[gpuntt::ThreadEntries::count] = {};
+
+        for (int i = first; i < last; i++)
+        {
+            const Modulus64 q = modulus[i];
+            const size_t poly = size_t(i) << LogN;
+            NTT::template load<Stage>(shared_memory, product + poly);
+            Stage().execute(shared_memory, intt_table + poly, q);
+
+            const Data64 q_n_inverse = n_inverse[i];
+            const Data64 gamma_q =
+                OPERATOR_GPU_64::reduce_forced(gamma.value, q);
+#pragma unroll
+            for (int e = 0; e < gpuntt::ThreadEntries::count; e++)
+            {
+                const int j = NTT::coefficient(entries, e);
+                Data64 mt = OPERATOR_GPU_64::mult(
+                    shared_memory[entries.position[e]], q_n_inverse, q);
+                mt = OPERATOR_GPU_64::add(ct0[poly + j], mt, q);
+                mt = OPERATOR_GPU_64::mult(mt, plain_mod.value, q);
+                mt = OPERATOR_GPU_64::mult(mt, gamma_q, q);
+                mt = OPERATOR_GPU_64::mult(mt, Qi_inverse[i], q);
+
+                Data64 mt_t = OPERATOR_GPU_64::reduce_forced(mt, plain_mod);
+                Data64 mt_gamma = OPERATOR_GPU_64::reduce_forced(mt, gamma);
+                mt_t = OPERATOR_GPU_64::mult(mt_t, Qi_t[i], plain_mod);
+                mt_gamma = OPERATOR_GPU_64::mult(mt_gamma, Qi_gamma[i], gamma);
+                sum_t[e] = OPERATOR_GPU_64::add(sum_t[e], mt_t, plain_mod);
+                sum_gamma[e] =
+                    OPERATOR_GPU_64::add(sum_gamma[e], mt_gamma, gamma);
+            }
+            __syncthreads();
+        }
+
+#pragma unroll
+        for (int e = 0; e < gpuntt::ThreadEntries::count; e++)
+        {
+            const int j = NTT::coefficient(entries, e);
+            if (gridDim.z == 1)
+            {
+                plain[j] =
+                    decryption_finish(sum_t[e], sum_gamma[e], plain_mod, gamma,
+                                      mulq_inv_t, mulq_inv_gamma, inv_gamma);
+            }
+            else
+            {
+                const size_t group = size_t(blockIdx.z) << LogN;
+                partial[group + j] = sum_t[e];
+                partial[(size_t(gridDim.z) << LogN) + group + j] = sum_gamma[e];
+            }
+        }
+    }
+
+    // Sums of the groups of decryption_intt_last_kernel and the message.
+    __global__ void decryption_finish_kernel(const Data64* partial,
+                                             Data64* plain, Modulus64 plain_mod,
+                                             Modulus64 gamma, Data64 mulq_inv_t,
+                                             Data64 mulq_inv_gamma,
+                                             Data64 inv_gamma, int groups,
+                                             int n_power)
+    {
+        const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+        Data64 sum_t = 0;
+        Data64 sum_gamma = 0;
+        for (int g = 0; g < groups; g++)
+        {
+            sum_t = OPERATOR_GPU_64::add(
+                sum_t, partial[(size_t(g) << n_power) + idx], plain_mod);
+            sum_gamma = OPERATOR_GPU_64::add(
+                sum_gamma, partial[(size_t(groups + g) << n_power) + idx],
+                gamma);
+        }
+        plain[idx] = decryption_finish(sum_t, sum_gamma, plain_mod, gamma,
+                                       mulq_inv_t, mulq_inv_gamma, inv_gamma);
+    }
+
+    void decryption_intt(const Data64* ct0, const Data64* ct1,
+                         const Data64* secret_key, Data64* plain, Data64* temp,
+                         const Data64* ntt_table, const Data64* intt_table,
+                         Modulus64* modulus, const Data64* n_inverse,
+                         Modulus64 plain_mod, Modulus64 gamma,
+                         const Data64* Qi_t, const Data64* Qi_gamma,
+                         const Data64* Qi_inverse, Data64 mulq_inv_t,
+                         Data64 mulq_inv_gamma, Data64 inv_gamma, int count,
+                         bool in_ntt_domain, int n_power, cudaStream_t stream)
+    {
+        dispatch_ring_size(
+            n_power,
+            [&](auto log_n)
+            {
+                constexpr int LogN = decltype(log_n)::value;
+                using NTT = FusedNTT<LogN>;
+                using Last = typename NTT::InverseLast;
+                Data64* product = temp;
+                const Data64* ct0_coeff = ct0;
+
+                if (in_ntt_domain)
+                {
+                    launch_stage<typename NTT::ForwardLast>(
+                        decryption_middle_kernel<LogN, true>, 2 * count, stream,
+                        ct0, ct1, secret_key, product, ntt_table, intt_table,
+                        modulus, count);
+                    HEONGPU_CUDA_CHECK(cudaGetLastError());
+
+                    launch_stage<Last>(intt_last_kernel<LogN>, count, stream,
+                                       product + (size_t(count) << LogN),
+                                       intt_table, modulus, n_inverse, count);
+                    HEONGPU_CUDA_CHECK(cudaGetLastError());
+                    ct0_coeff = product + (size_t(count) << LogN);
+                }
+                else
+                {
+                    launch_stage<typename NTT::ForwardFirst>(
+                        ntt_first_kernel<LogN>, count, stream, ct1, product,
+                        ntt_table, modulus);
+                    HEONGPU_CUDA_CHECK(cudaGetLastError());
+
+                    launch_stage<typename NTT::ForwardLast>(
+                        decryption_middle_kernel<LogN, false>, count, stream,
+                        ct0, product, secret_key, product, ntt_table,
+                        intt_table, modulus, count);
+                    HEONGPU_CUDA_CHECK(cudaGetLastError());
+                }
+
+                // Enough limb groups to fill the GPU.
+                const int blocks = Last::grid(1).x * Last::grid(1).y;
+                const int wanted =
+                    (4 * multiprocessor_count() + blocks - 1) / blocks;
+                const int groups_max = std::max(1, std::min(count, wanted));
+                const int group_size = (count + groups_max - 1) / groups_max;
+                const int groups = (count + group_size - 1) / group_size;
+                Data64* partial = temp + (size_t(2 * count) << LogN);
+
+                launch_stage<Last>(
+                    decryption_intt_last_kernel<LogN>, groups, stream,
+                    ct0_coeff, product, partial, plain, intt_table, modulus,
+                    n_inverse, plain_mod, gamma, Qi_t, Qi_gamma, Qi_inverse,
+                    mulq_inv_t, mulq_inv_gamma, inv_gamma, count, group_size);
+                HEONGPU_CUDA_CHECK(cudaGetLastError());
+
+                if (groups > 1)
+                {
+                    decryption_finish_kernel<<<(NTT::n >> 8), 256, 0, stream>>>(
+                        partial, plain, plain_mod, gamma, mulq_inv_t,
+                        mulq_inv_gamma, inv_gamma, groups, LogN);
+                    HEONGPU_CUDA_CHECK(cudaGetLastError());
+                }
+            });
     }
 
 } // namespace heongpu

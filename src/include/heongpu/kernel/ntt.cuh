@@ -4,8 +4,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Developer: Alişah Özcan
 
-#ifndef HEONGPU_NTT_FUSION_H
-#define HEONGPU_NTT_FUSION_H
+#ifndef HEONGPU_KERNEL_NTT_H
+#define HEONGPU_KERNEL_NTT_H
 
 #include "cuda_runtime.h"
 #include "gpuntt/ntt_merge/descriptor.cuh"
@@ -160,5 +160,67 @@ namespace heongpu
             std::forward<Args>(args)...);
     }
 
+    // Product with a constant w modulo q by Shoup's method, with
+    // shoup = floor(w * 2^64 / q). The result is canonical, so it equals that
+    // of OPERATOR_GPU_64::mult for any x < 2^64 (q below 2^62).
+    __device__ __forceinline__ Data64 shoup_mult(Data64 x, Data64 w,
+                                                 Data64 shoup, Data64 q)
+    {
+        const Data64 r = x * w - __umul64hi(x, shoup) * q;
+        return (r >= q) ? r - q : r;
+    }
+
+    // First NTT stage of polynomial z of input to output (block z, modulus
+    // z).
+    template <int LogN>
+    __global__ void ntt_first_kernel(const Data64* input, Data64* output,
+                                     const Data64* ntt_table,
+                                     Modulus64* modulus)
+    {
+        using NTT = FusedNTT<LogN>;
+        using Stage = typename NTT::ForwardFirst;
+        Data64* shared_memory = Stage::shared_memory();
+
+        const int r = blockIdx.z;
+        const Modulus64 q = modulus[r];
+        Stage().load(shared_memory, input, q);
+        Stage().execute(shared_memory, ntt_table + (size_t(r) << LogN), q);
+        Stage().store(shared_memory, output);
+    }
+
+    // Last NTT stage of polynomial z of data in place (block z, modulus z).
+    template <int LogN>
+    __global__ void ntt_last_kernel(Data64* transformed,
+                                    const Data64* ntt_table, Modulus64* modulus)
+    {
+        using NTT = FusedNTT<LogN>;
+        using Stage = typename NTT::ForwardLast;
+        Data64* shared_memory = Stage::shared_memory();
+
+        const int limb = blockIdx.z;
+        const Modulus64 q = modulus[limb];
+        Stage().load(shared_memory, transformed, q);
+        Stage().execute(shared_memory, ntt_table + (size_t(limb) << LogN), q);
+        Stage().store(shared_memory, transformed);
+    }
+
+    // Last INTT stage of polynomial z of data in place, times n^-1 (modulus
+    // z mod count).
+    template <int LogN>
+    __global__ void intt_last_kernel(Data64* data, const Data64* intt_table,
+                                     Modulus64* modulus,
+                                     const Data64* n_inverse, int count)
+    {
+        using NTT = FusedNTT<LogN>;
+        using Stage = typename NTT::InverseLast;
+        Data64* shared_memory = Stage::shared_memory();
+
+        const int limb = blockIdx.z % count;
+        const Modulus64 q = modulus[limb];
+        Stage().load(shared_memory, data, q);
+        Stage().execute(shared_memory, intt_table + (size_t(limb) << LogN), q);
+        Stage().store(shared_memory, data, q, n_inverse[limb]);
+    }
+
 } // namespace heongpu
-#endif // HEONGPU_NTT_FUSION_H
+#endif // HEONGPU_KERNEL_NTT_H
