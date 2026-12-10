@@ -178,3 +178,5 @@ The following "toy example" from the repository demonstrates a complete FHE work
         // The 'result' vector should now contain the value 16 in all its slots.
         return 0;
     }
+
+The same program runs with the BGV scheme by writing ``heongpu::Scheme::BGV`` instead of ``heongpu::Scheme::BFV``. BGV ciphertexts have levels: after a multiplication, ``operators.multiply_relinearize_mod_switch(C1, C1, relin_key)`` relinearizes the product and switches it to the next level, which keeps the noise small. See the BGV tutorial in the User Guide and ``example/basic/20_basic_bgv.cpp``.

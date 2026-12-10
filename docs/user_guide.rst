@@ -3,7 +3,7 @@
 User Guide
 ==========
 
-This guide provides detailed instructions on using the core features of the HEonGPU library. It covers fundamental concepts, parameter selection, data management, and includes tutorials for common use cases based on the BFV and CKKS homomorphic encryption schemes.
+This guide provides detailed instructions on using the core features of the HEonGPU library. It covers fundamental concepts, parameter selection, data management, and includes tutorials for common use cases based on the BFV, BGV and CKKS homomorphic encryption schemes.
 
 Two Levels of the API
 ---------------------
@@ -95,9 +95,9 @@ Choosing the right encryption parameters is crucial for balancing security, perf
 * **Security Level**: The library is designed and tested for a 128-bit security level, which is the standard for most modern applications.
 * **Polynomial Modulus Degree (N)**: This parameter is the primary driver of security and performance. Larger values of :math:`N` provide more security and a larger "noise budget" (allowing for more computations), but at a significant performance cost. The library is optimized for power-of-two values for :math:`N` in the range of :math:`[2^{12}, 2^{16}]`.
 * **Coefficient Modulus (q)**: This is a chain of prime numbers whose product forms the ciphertext modulus. The total bit-size of :math:`q` determines the computational depth—a larger modulus allows for more sequential multiplications. The library's use of the Residue Number System (RNS) makes operations with these prime chains highly suitable for parallelization on the GPU.
-* **Plaintext Modulus (t)**: For the BFV scheme, this parameter defines the size of the integer message space (i.e., computations are performed modulo :math:`t`).
+* **Plaintext Modulus (t)**: For the BFV and BGV schemes, this parameter defines the size of the integer message space (i.e., computations are performed modulo :math:`t`).
 
-``HEParams`` chooses :math:`N` and the primes from what the computation needs: the multiplicative depth, the security level, and the scale for CKKS or the plaintext modulus for BFV. It takes the smallest :math:`N` whose security limit fits them; the parameters it returns never exceed the limit.
+``HEParams`` chooses :math:`N` and the primes from what the computation needs: the multiplicative depth, the security level, and the scale for CKKS or the plaintext modulus for BFV and BGV. It takes the smallest :math:`N` whose security limit fits them; the parameters it returns never exceed the limit.
 
 .. code-block:: cpp
 
@@ -128,6 +128,8 @@ For BFV, ``plain_modulus_bit_size`` (20 by default) chooses the largest prime of
     auto context = params.make_context();  // the smallest N whose limit fits them
 
 ``coeff_modulus`` and ``special_modulus`` give the primes, which need ``poly_modulus_degree``. With explicit moduli, ``multiplicative_depth``, ``first_modulus_bit_size`` and ``special_modulus_count`` must keep their defaults. The parameters can still be set directly on the context with ``set_poly_modulus_degree`` and ``set_coeff_modulus_bit_sizes`` or ``set_coeff_modulus_values``.
+
+For BGV, :math:`t` is chosen as for BFV and must be a prime that is 1 mod :math:`2N`. ``Q`` is a chain of primes that ``mod_switch`` drops one by one, from a model calibrated against ``remainder_noise_budget``: a fresh ciphertext, and a ciphertext after ``mod_switch``, uses about :math:`B = \log_2 t + \log_2 N / 2 + 1` bits of noise, and a product of two of them about :math:`2B + \log_2 N / 2 - 1`. ``Q`` gets one prime of :math:`B + \log_2 N / 2 + 1` bits per multiplication, which brings the noise of a product back to :math:`B` when ``mod_switch`` drops it, and a first prime of :math:`B + 10` bits, which keeps a margin of 10 bits at the lowest level. ``multiplicative_depth`` counts the multiplications each followed by ``mod_switch``, also by plaintexts; the sum of all slots of ``sum_slots`` and ``inner_product`` needs a level as well. The ``P`` primes are chosen as for BFV.
 
 The following table, derived from the lattice-estimator, shows the recommended total bit-length of the key modulus (:math:`\tilde{Q} = QP`) for different polynomial degrees to achieve a 128-bit security level.
 
@@ -210,13 +212,13 @@ Sessions (HESession)
     auto z = x * x * y + 0.5 * x - y;
     std::vector<double> result = session.decrypt(z);
 
-* A product of two ciphertexts is relinearized with the key of the session.
+* A product of two ciphertexts is relinearized with the key of the session. For BGV, every product, also by a constant or a vector, is switched to the next level with ``mod_switch``, and of two operands of different levels the one of the higher level is switched down to the other; see below.
 * For CKKS the session uses the automatic rescale mode, unless ``params.rescale_mode`` is set to ``rescale_mode::manual``; a session made from an ``HEParameterSet`` takes its mode. In the manual mode, products are not rescaled: rescale them with ``session.operators().rescale_inplace(z.ciphertext())``.
-* The other operand can be a constant or a vector of values, one per slot. CKKS takes ``double`` values and encodes them at the level of the ciphertext with the scale the operation needs. BFV takes ``int64_t`` constants and ``uint64_t`` or ``int64_t`` vectors, modulo the plain modulus.
-* ``x.rotate(k)`` rotates the slots (both rows for BFV), ``x.conjugate()`` conjugates them (CKKS) and ``x.rotate_columns()`` swaps the two rows (BFV). The Galois key of a step is generated the first time it is used; ``HESession(params, {1, 2, 4})`` generates the keys of the given steps up front, and ``session.add_rotations(steps)`` adds keys later.
+* The other operand can be a constant or a vector of values, one per slot. CKKS takes ``double`` values and encodes them at the level of the ciphertext with the scale the operation needs. BFV and BGV take ``int64_t`` constants and ``uint64_t`` or ``int64_t`` vectors, modulo the plain modulus.
+* ``x.rotate(k)`` rotates the slots (both rows for BFV and BGV), ``x.conjugate()`` conjugates them (CKKS) and ``x.rotate_columns()`` swaps the two rows (BFV and BGV). The Galois key of a step is generated the first time it is used; ``HESession(params, {1, 2, 4})`` generates the keys of the given steps up front, and ``session.add_rotations(steps)`` adds keys later.
 * ``x.rotate_hoisted({1, 2, 3})`` returns the rotations by several steps, which share the decomposition of ``x``; ``x.sum_slots()`` returns the sum of the slots in every slot, and ``x.inner_product(y)`` the inner product with a ciphertext or a vector.
 * ``heongpu::NOT(a)``, ``AND(a, b)``, ``OR``, ``XOR``, ``NAND``, ``NOR`` and ``XNOR`` compute logic gates of bits (0 or 1) in the slots with the arithmetic of the session, so they also work in the automatic rescale mode; a gate of two inputs uses one multiplication.
-* CKKS: ``session.evaluate_polynomial`` and ``session.evaluate_chebyshev``, see above; ``session.decrypt_complex`` returns complex slots. BFV: ``session.decrypt_signed`` returns the slots from :math:`-(t-1)/2` to :math:`(t-1)/2`, and ``session.noise_budget(x)`` the bits of noise budget left.
+* CKKS: ``session.evaluate_polynomial`` and ``session.evaluate_chebyshev``, see above; ``session.decrypt_complex`` returns complex slots. BFV and BGV: ``session.decrypt_signed`` returns the slots from :math:`-(t-1)/2` to :math:`(t-1)/2`, and ``session.noise_budget(x)`` the bits of noise budget left.
 * ``session.context()``, ``session.secret_key()``, ``session.relin_key()``, ``session.galois_key()``, ``session.operators()`` and the others return the objects of the lower level API, and ``x.ciphertext()`` the ``Ciphertext``. ``session.wrap(ciphertext)`` turns a ``Ciphertext`` encrypted with the keys of the session into a ``SessionCiphertext``.
 
 **Bootstrapping.** A CKKS session made from a bootstrapping preset generates the bootstrapping keys up front and bootstraps its ciphertexts:
@@ -358,7 +360,7 @@ All of them also derive from ``heongpu::Error``, so one handler can catch every 
 Context Identity
 ----------------
 
-Every generated ``HEContext`` has an identity, returned by ``context_id()``, computed from the scheme, the ring size, the Q and P primes and (for BFV) the plaintext modulus. Ciphertexts, plaintexts and keys remember the identity of the context they were created with, and operators, encryptors, decryptors and encoders throw ``ContextMismatchError`` when they get an object of another context. This catches, for example, two contexts with the same ring size and number of primes but different primes, which would otherwise give wrong results.
+Every generated ``HEContext`` has an identity, returned by ``context_id()``, computed from the scheme, the ring size, the Q and P primes and (for BFV and BGV) the plaintext modulus. Ciphertexts, plaintexts and keys remember the identity of the context they were created with, and operators, encryptors, decryptors and encoders throw ``ContextMismatchError`` when they get an object of another context. This catches, for example, two contexts with the same ring size and number of primes but different primes, which would otherwise give wrong results.
 
 Contexts generated from the same parameters, for example on a client and a server, have the same identity, so their objects can be used together. The serialization format version 2 stores the identity, so loaded objects are checked as well: when they are loaded into an object of another context, and when they are used later. Data in the format version 1 has no identity: an object loaded from it keeps the identity of the context it was created with, and a default constructed object loaded from it is not checked this way.
 
@@ -373,6 +375,31 @@ The BFV scheme is ideal for applications requiring exact computations on encrypt
 1.  **Encrypt**: Encrypt two plaintexts containing integers.
 2.  **Multiply**: Use the ``HEArithmeticOperator`` to multiply the two ciphertexts. Homomorphic multiplication increases the size of the resulting ciphertext from 2 to 3 polynomials.
 3.  **Relinearize**: Relinearization is a key-switching operation that reduces the ciphertext back to its original size of 2 polynomials, making subsequent operations more efficient. This step requires ``RelinearizationKeys``. The library will not permit further multiplications on a non-relinearized ciphertext.
+
+Integer Arithmetic with the BGV Scheme
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+BGV computes on integers modulo :math:`t` with the same encoder, slots and rotations as BFV, but its ciphertexts have levels, as in CKKS. A ciphertext of depth :math:`d` has the first :math:`L + 1 - d` primes of ``Q``; ``depth()`` and ``level()`` give its place in the chain. A typical multiplication involves:
+
+1.  **Multiply and relinearize**: ``multiply`` and ``relinearize_inplace``, or ``multiply_relinearize`` in one pipeline. Both operands need the same level.
+2.  **Switch the modulus**: ``mod_switch`` divides the product by the last prime of its modulus. The noise shrinks with the modulus, back to about that of a fresh ciphertext, and the ciphertext gets smaller, so the next operations are faster. ``multiply_relinearize_mod_switch`` does all three steps.
+
+.. code-block:: cpp
+
+    auto z = operators.multiply_relinearize_mod_switch(x, y, relin_key);
+
+``mod_drop`` drops the last prime without dividing: the noise stays, and the noise budget shrinks by the bits of the prime. Operations on two ciphertexts throw ``LevelMismatchError`` for operands of different levels.
+
+**The correction factor.** ``mod_switch`` multiplies the message by :math:`q^{-1} \bmod t` for the dropped prime :math:`q`; the ciphertext records this as its ``correction_factor()``, and the decryptor removes it. Products multiply the correction factors. An addition of two ciphertexts with different correction factors first multiplies them by small constants (about :math:`\sqrt{t}` in size) that make the factors equal, which costs noise budget. ``mod_switch_to(input, output, depth, correction_factor)`` avoids this when the operands have different levels: it switches the operand of the higher level down and gives it the correction factor of the other, with a multiplication by a constant before the first switch, whose noise the switch removes:
+
+.. code-block:: cpp
+
+    // x^4 at depth 2 plus x at depth 0.
+    heongpu::Ciphertext<heongpu::Scheme::BGV> x_low(context);
+    operators.mod_switch_to(x, x_low, x4.depth(), x4.correction_factor());
+    auto sum = operators.add(x4, x_low);
+
+The session does this for its operands. Plaintexts of the encoder are lifted to the level of the ciphertext when they are used, and ``transform_to_ntt`` prepares a plaintext once for repeated use at any level.
 
 Approximate Arithmetic with the CKKS Scheme
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -399,6 +426,8 @@ Noise Management in BFV
 In the BFV scheme, HEonGPU provides a mechanism for **invariant noise estimation**. This allows users to monitor the health of a ciphertext. The library can compute the remaining "noise budget," expressed in bits, which quantifies the remaining capacity for noise growth while still ensuring correct decryption.
 
 Correct decryption is guaranteed as long as the noise polynomial :math:`v` in the expression :math:`\frac{t}{Q}(ct \cdot sk) = m + v + at` has coefficients with an absolute value less than :math:`1/2`. The noise budget starts at approximately :math:`\log_2(Q/t)` and decreases with each operation. Once the budget reaches 0, the ciphertext becomes too noisy to be decrypted correctly. Users can query this budget to determine how many more operations can be safely performed.
+
+For BGV, ``remainder_noise_budget`` returns :math:`\log_2(Q_l) - \log_2 \lVert m + t e \rVert - 1` bits for the modulus :math:`Q_l` of the level of the ciphertext: it shrinks with each multiplication and grows back with each ``mod_switch``, up to the budget of a fresh ciphertext at that level.
 
 .. note::
     For the CKKS scheme, HEonGPU does not provide direct noise estimation. Users must manually monitor the depth of the circuit by counting the number of coefficient moduli that have been consumed by rescale operations.

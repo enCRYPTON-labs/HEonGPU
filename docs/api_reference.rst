@@ -17,7 +17,8 @@ Core Enumerations
             enum class Scheme { 
                 BFV, 
                 CKKS, 
-                TFHE 
+                TFHE,
+                BGV
             };
         }
 
@@ -45,7 +46,7 @@ Context and Parameter Classes
             // Setters for core encryption parameters.
             void set_poly_modulus_degree(size_t degree);
             void set_coeff_modulus_default_values(int level);
-            void set_plain_modulus(int plain_modulus); // For BFV
+            void set_plain_modulus(int plain_modulus); // For BFV and BGV
 
             // Finalizes the context and uploads pre-computations to the GPU.
             void generate();
@@ -94,6 +95,10 @@ Context and Parameter Classes
             HEParameterSet<Scheme::BFV> generate() const;
             HEContext<Scheme::BFV> make_context() const;
         };
+
+        // The same members as HEParams<Scheme::BFV>; Q gets one prime per
+        // multiplication and one for the lowest level.
+        template <> struct HEParams<Scheme::BGV>;
 
 Key Management Classes
 ----------------------
@@ -147,7 +152,7 @@ Data and Cryptographic Classes
         public:
             HEEncoder(const HEContext<scheme_type>& context);
 
-            // BFV: Encodes a vector of integers.
+            // BFV and BGV: Encodes a vector of integers.
             void encode(Plaintext<Scheme::BFV>& ptxt, const std::vector<uint64_t>& message);
 
             // CKKS: Encodes a vector of doubles with a given scale.
@@ -205,8 +210,16 @@ Data and Cryptographic Classes
             void multiply_relinearize(const Ciphertext<Scheme::CKKS>& ctxt1, const Ciphertext<Scheme::CKKS>& ctxt2, Ciphertext<Scheme::CKKS>& result, const Relinkey<Scheme::CKKS>& rlk);
             void multiply_relinearize_rescale(const Ciphertext<Scheme::CKKS>& ctxt1, const Ciphertext<Scheme::CKKS>& ctxt2, Ciphertext<Scheme::CKKS>& result, const Relinkey<Scheme::CKKS>& rlk);
             void rotate_inplace(Ciphertext<Scheme::CKKS>& ctxt, const Galoiskey<Scheme::CKKS>& gk, int steps);  // CKKS
-            void rotate_rows_inplace(Ciphertext<Scheme::BFV>& ctxt, const Galoiskey<Scheme::BFV>& gk, int steps);  // BFV, both rows
+            void rotate_rows_inplace(Ciphertext<Scheme::BFV>& ctxt, const Galoiskey<Scheme::BFV>& gk, int steps);  // BFV and BGV, both rows
             void rescale_inplace(Ciphertext<Scheme::CKKS>& ctxt); // CKKS only
+
+            // BGV: levels and the correction factor
+            void mod_switch_inplace(Ciphertext<Scheme::BGV>& ctxt);   // divides by the last prime
+            void mod_drop_inplace(Ciphertext<Scheme::BGV>& ctxt);     // drops it without dividing
+            void mod_switch_to(const Ciphertext<Scheme::BGV>& ctxt, Ciphertext<Scheme::BGV>& result,
+                               int depth, Data64 correction_factor = 0);
+            void multiply_relinearize_mod_switch(const Ciphertext<Scheme::BGV>& ctxt1, const Ciphertext<Scheme::BGV>& ctxt2,
+                                                 Ciphertext<Scheme::BGV>& result, const Relinkey<Scheme::BGV>& rlk);
         };
 
 **HESession and SessionCiphertext**
@@ -221,13 +234,13 @@ Data and Cryptographic Classes
             explicit HESession(const HEParams<scheme_type>& params, const std::vector<int>& rotations = {});
             explicit HESession(const HEParameterSet<scheme_type>& parameters, const std::vector<int>& rotations = {});
 
-            SessionCiphertext<scheme_type> encrypt(const std::vector<double>& values) const;  // CKKS; BFV: uint64_t, int64_t
-            std::vector<double> decrypt(const SessionCiphertext<scheme_type>& ctxt) const;   // CKKS; BFV: uint64_t
+            SessionCiphertext<scheme_type> encrypt(const std::vector<double>& values) const;  // CKKS; BFV and BGV: uint64_t, int64_t
+            std::vector<double> decrypt(const SessionCiphertext<scheme_type>& ctxt) const;   // CKKS; BFV and BGV: uint64_t
             SessionCiphertext<scheme_type> wrap(Ciphertext<scheme_type> ctxt) const;
             void add_rotations(const std::vector<int>& steps) const;
 
             // CKKS: decrypt_complex, evaluate_polynomial, evaluate_chebyshev, scale, get_rescale_mode
-            // BFV: decrypt_signed, noise_budget, plain_modulus
+            // BFV and BGV: decrypt_signed, noise_budget, plain_modulus
 
             // The objects of the lower level API.
             HEContext<scheme_type> context() const;
@@ -243,5 +256,5 @@ Data and Cryptographic Classes
             Ciphertext<scheme_type>& ciphertext();
             SessionCiphertext rotate(int steps) const;
             SessionCiphertext conjugate() const;       // CKKS
-            SessionCiphertext rotate_columns() const;  // BFV
+            SessionCiphertext rotate_columns() const;  // BFV and BGV
         };

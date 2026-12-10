@@ -57,7 +57,7 @@ APIs that will be removed are first marked ``[[deprecated]]``, with the replacem
 
 Removed in 2.0, with the replacements to use:
 
-* CKKS ``rotate_rows``, ``rotate_rows_inplace`` and ``rotate_rows_hoisted``: ``rotate``, ``rotate_inplace`` and ``rotate_hoisted``. CKKS slots are not split into rows; BFV keeps ``rotate_rows`` and ``rotate_columns``.
+* CKKS ``rotate_rows``, ``rotate_rows_inplace`` and ``rotate_rows_hoisted``: ``rotate``, ``rotate_inplace`` and ``rotate_hoisted``. CKKS slots are not split into rows; BFV and BGV keep ``rotate_rows`` and ``rotate_columns``.
 * The CKKS bootstrapping functions that took the switch keys by pointer (``regular_bootstrapping``, ``slim_bootstrapping``, ``bit_bootstrapping`` and the gates such as ``AND_bootstrapping``): the overloads with ``CKKSBootstrappingKeys``.
 * ``bootstrapping_key_indexs``: ``bootstrapping_key_indices``.
 * ``get_seed``, ``set_seed``, ``get_offset`` and ``set_offset`` of the encryptors, decryptors and key generators, which had no effect: nothing; the random numbers come from ``RandomNumberGenerator``.

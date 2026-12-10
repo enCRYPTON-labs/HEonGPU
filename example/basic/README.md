@@ -33,3 +33,15 @@ The basic example directory in the HEonGPU repository contains sample programs t
 - [14_ckks_serialization.cpp](14_ckks_serialization.cpp): Demonstrates serialization and deserialization workflows for CKKS context and keys.
 
 - [15_basic_tfhe.cpp](15_basic_tfhe.cpp): Introduces the TFHE scheme basics and shows simple Boolean gate operations.
+
+- [20_basic_bgv.cpp](20_basic_bgv.cpp): Introduces the BGV scheme for exact arithmetic on integers modulo t: the levels of the ciphertexts, multiplications followed by mod_switch, the correction factor and the noise budget.
+
+- [21_bgv_key_switching.cpp](21_bgv_key_switching.cpp): Rotations and key switching in the BGV scheme: it rotates rows and columns with Galois keys, rotates by several shifts with hoisting and switches a ciphertext to another secret key.
+
+- [22_bgv_mod_switching.cpp](22_bgv_mod_switching.cpp): The levels of BGV: mod_switch against mod_drop, the correction factor, one level per multiplication, and mod_switch_to for operands of different levels.
+
+- [23_basic_bgv_logic.cpp](23_basic_bgv_logic.cpp): Demonstrates logic gates on encrypted bits using the BGV scheme, on two ciphertexts and on a ciphertext and a plaintext.
+
+- [24_bgv_serialization.cpp](24_bgv_serialization.cpp): Demonstrates serialization and deserialization of the BGV context, keys, plaintexts and ciphertexts, which keep their level and correction factor.
+
+- [25_bgv_session.cpp](25_bgv_session.cpp): The BGV session: encrypted integers with operators, which take care of relinearization, modulus switching and the levels of the operands.

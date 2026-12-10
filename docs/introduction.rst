@@ -12,7 +12,7 @@ Project Goals and Philosophy
 
 The HEonGPU project is guided by several core objectives:
 
-* **High-Performance Framework**: To provide an optimized environment for executing the ``BFV``, ``CKKS``, and ``TFHE`` homomorphic encryption schemes by harnessing the full power of the CUDA platform.
+* **High-Performance Framework**: To provide an optimized environment for executing the ``BFV``, ``BGV``, ``CKKS``, and ``TFHE`` homomorphic encryption schemes by harnessing the full power of the CUDA platform.
 * **User-Friendly Interface**: To offer a high-level C++ API that requires no prior knowledge of GPU programming. All complex CUDA kernels are encapsulated within easy-to-use, object-oriented classes. The interface is intentionally designed to be straightforward, drawing inspiration from the user-friendly design of Microsoft SEAL.
 * **Optimized Architecture**: To ensure efficient memory management and concurrent execution of encrypted computations on the GPU through a fine-tuned, multi-stream design and the use of the RAPIDS Memory Manager (RMM) for an efficient memory pool.
 
@@ -29,12 +29,12 @@ HEonGPU is distinguished by a comprehensive set of features designed for perform
      - Status
    * - BFV Scheme
      - ✓
+   * - BGV Scheme
+     - ✓
    * - CKKS Scheme
      - ✓
    * - TFHE Scheme
      - ✓
-   * - BGV Scheme
-     - Planned
    * - CKKS Regular Bootstrapping
      - ✓
    * - CKKS Slim Bootstrapping
@@ -71,11 +71,12 @@ HEonGPU is distinguished by a comprehensive set of features designed for perform
     HEonGPU provides high-performance implementations for several of the most widely used FHE schemes:
 
     * **BFV**: For performing exact computations on encrypted integers, using RNS variants for efficiency.
+    * **BGV**: For exact computations on encrypted integers as well, with levels: modulus switching after each multiplication keeps the noise small and the ciphertexts get smaller as the computation goes deeper.
     * **CKKS**: For performing approximate arithmetic on encrypted real or complex numbers, making it particularly suitable for privacy-preserving machine learning.
     * **TFHE**: For high-speed boolean circuit evaluation and programmable bootstrapping. It includes native support for homomorphic unsigned integer types from ``huint8`` to ``huint256``.
 
 **Logic and Arithmetic Operations**
-    The library provides comprehensive support for standard arithmetic as well as bit-wise logic operations (``NOT``, ``AND``, ``NAND``, ``OR``, ``NOR``, ``XOR``, ``XNOR``) across both the BFV and CKKS schemes.
+    The library provides comprehensive support for standard arithmetic as well as bit-wise logic operations (``NOT``, ``AND``, ``NAND``, ``OR``, ``NOR``, ``XOR``, ``XNOR``) across the BFV, BGV and CKKS schemes.
 
 **High-Performance Serialization**
     A dedicated serialization module provides fast serialization and deserialization of all core homomorphic encryption objects (Context, keys, plaintexts, ciphertexts). It supports both raw binary and an optional `Zlib-compressed <https://zlib.net/>`_ format, which can reduce storage and bandwidth requirements by up to 60%.

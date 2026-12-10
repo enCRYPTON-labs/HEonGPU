@@ -26,6 +26,12 @@ set(EXECUTABLES
     17_ckks_session 17_ckks_session.cpp
     18_bfv_session 18_bfv_session.cpp
     19_ckks_session_client_server 19_ckks_session_client_server.cpp
+    20_basic_bgv 20_basic_bgv.cpp
+    21_bgv_key_switching 21_bgv_key_switching.cpp
+    22_bgv_mod_switching 22_bgv_mod_switching.cpp
+    23_basic_bgv_logic 23_basic_bgv_logic.cpp
+    24_bgv_serialization 24_bgv_serialization.cpp
+    25_bgv_session 25_bgv_session.cpp
 )
 
 function(add_example exe source)

@@ -8,7 +8,7 @@ The HEonGPU repository contains a rich set of sample programs designed to help u
 Basic Operations
 ----------------
 
-These examples cover the fundamental workflows for the BFV, CKKS, and TFHE schemes.
+These examples cover the fundamental workflows for the BFV, BGV, CKKS, and TFHE schemes.
 
 1. Basic BFV Arithmetic (``1_basic_bfv.cpp``)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -78,6 +78,40 @@ BFV Session (``18_bfv_session.cpp``)
 
     * **Key Concept**: **Integer constants and signed slots**. Constants are added to every slot, and ``decrypt_signed`` returns the slots centered around 0.
 
+Basic BGV Arithmetic (``20_basic_bgv.cpp``)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   This example introduces the BGV scheme for exact arithmetic on integers modulo :math:`t`.
+
+    * **Workflow**: It chooses the parameters with ``HEParams``, encrypts a matrix of integers, squares it with relinearization and ``mod_switch``, multiplies the result by a plaintext at the lower level and adds it to itself.
+
+    * **Key Concept**: **Levels and the correction factor**. The ciphertext moves down one level per multiplication, keeping about the noise of a fresh ciphertext, and records the correction factor that ``mod_switch`` gives its message.
+
+Key Switching in BGV (``21_bgv_key_switching.cpp``)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   The BGV counterpart of ``4_bfv_key_switching.cpp``: rotations of the rows and the columns, hoisted rotations by several shifts and a switch to another secret key, at a lower level.
+
+Modulus Switching in BGV (``22_bgv_mod_switching.cpp``)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   This example shows the levels of BGV.
+
+    * **Workflow**: It compares ``mod_switch`` with ``mod_drop`` on a product, computes :math:`x^4` with one level per multiplication, and adds :math:`x` to it with ``mod_switch_to``.
+
+    * **Key Concept**: **Operands of different levels**. ``mod_switch_to`` brings an operand down to the level and the correction factor of the other, so that the addition costs no noise budget.
+
+BGV Logic Operations (``23_basic_bgv_logic.cpp``)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   The gates of ``HELogicOperator`` on bits in the slots of BGV ciphertexts, on two ciphertexts and on a ciphertext and a plaintext, and two gates in a row with a ``mod_switch`` between them.
+
+BGV Serialization (``24_bgv_serialization.cpp``)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   The workflow of ``13_bfv_serialization.cpp`` for BGV; a ciphertext keeps its level and correction factor.
+
+BGV Session (``25_bgv_session.cpp``)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   This example evaluates :math:`x^2 y + 3x - y` modulo the plain modulus with ``HESession``.
+
+    * **Key Concept**: **Levels without attention**. The session relinearizes and switches every product to the next level, and switches the operand of the higher level to the level of the other.
+
 CKKS Client and Server (``19_ckks_session_client_server.cpp``)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    This example computes on the data of a client on a server that does not hold the secret key.
@@ -117,11 +151,11 @@ These examples demonstrate more advanced capabilities of the library, such as ke
 Serialization
 -------------
 
-10. Serialization in BFV and CKKS (``11_``, ``12_`` examples)
+10. Serialization in BFV, BGV and CKKS (``13_``, ``14_``, ``24_`` examples)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     These examples demonstrate how to serialize and deserialize all major HEonGPU objects, which is essential for saving state, persistence, and client-server communication.
 
-    * ``13_bfv_serialization.cpp`` and ``14_ckks_serialization.cpp`` showcase the same workflow for their respective schemes.
+    * ``13_bfv_serialization.cpp``, ``24_bgv_serialization.cpp`` and ``14_ckks_serialization.cpp`` showcase the same workflow for their respective schemes.
     * **Workflow**: They demonstrate serializing and deserializing every object type: ``HEContext``, ``Secretkey``, ``Publickey``, ``Relinkey``, ``Galoiskey``, ``Plaintext``, and ``Ciphertext``.
     * **Key Concept**: The library provides two main ways to serialize:
         * Directly calling ``object.save(stream)`` and ``object.load(stream)`` for raw, uncompressed binary data.

@@ -3,7 +3,7 @@
 HEonGPU is a high-performance library designed to optimize Fully Homomorphic Encryption (FHE) operations on GPUs. By leveraging the parallel processing power of GPUs, it significantly reduces the computational load of FHE through concurrent execution of complex operations. Its multi-stream architecture enables efficient parallel processing and minimizes the overhead of data transfers between the CPU and GPU. These features make HEonGPU ideal for large-scale encrypted computations, offering reduced latency and improved performance.
 
 The goal of HEonGPU is to provide:
-- A high-performance framework for executing FHE schemes, specifically `BFV`, `CKKS` and `TFHE`, by leveraging the parallel processing capabilities of CUDA.
+- A high-performance framework for executing FHE schemes, specifically `BFV`, `BGV`, `CKKS` and `TFHE`, by leveraging the parallel processing capabilities of CUDA.
 - A user-friendly C++ interface that requires no prior knowledge of GPU programming, with all CUDA kernels encapsulated in easy-to-use classes.
 - An optimized multi-stream architecture that ensures efficient memory management and concurrent execution of encrypted computations on the GPU.
 
@@ -19,7 +19,7 @@ For more information about HEonGPU:
 |:------------------------------:|:---------:|
 | BFV                            | ✓         |
 | CKKS                           | ✓         |
-| BGV                            | Very Soon |
+| BGV                            | ✓         |
 | TFHE                           | ✓         |
 | CKKS Regular Bootstrapping     | ✓         |
 | CKKS Slim Bootstrapping        | ✓         |
@@ -32,6 +32,20 @@ For more information about HEonGPU:
 </div>
 
 ## News
+
+### 🚨 **New Scheme: [BGV](example/basic/20_basic_bgv.cpp)**
+
+HEonGPU now provides the `BGV` scheme for exact arithmetic on integers modulo a plaintext modulus, with batching as in BFV. BGV ciphertexts have levels: after a multiplication, `mod_switch` drops a prime of the modulus and brings the noise back down, so the ciphertexts get smaller as the computation goes deeper. BGV comes with its parameter selector, its session, logic operations, rotations with hoisting and serialization; the session takes care of the levels.
+
+```c++
+heongpu::HEParams<heongpu::Scheme::BGV> params;
+params.multiplicative_depth = 2;  // one prime of Q per multiplication
+heongpu::HESession<heongpu::Scheme::BGV> session(params);
+auto x = session.encrypt(xs);
+auto y = session.encrypt(ys);
+auto z = x * x * y + 3 * x - y;  // relinearized and switched to the next level
+std::vector<uint64_t> result = session.decrypt(z);
+```
 
 ### 🚨 **New Feature: [Collective(Distributed) Bootstrapping](example/mpc/)**
 
@@ -81,7 +95,7 @@ The new serializer module has been successfully integrated into HEonGPU. It prov
 
 ### 🚨 **New Feature: Logic Operation and [3 More CKKS Bootstrapping Types](example/bootstrapping/README.md)**
 
-HEonGPU now provides comprehensive support for logic operations across both the `BFV` and `CKKS` encryption schemes. In addition, the latest update introduces three new `CKKS` Bootstrapping types; two of which leverage `Bit` Bootstrapping and `Gate` Bootstrapping techniques, while the third employs `Slim` Bootstrapping, a method that is significantly more efficient than `Regular` Bootstrapping.  These enhancements not only broaden HEonGPU’s functionality but also significantly improve its performance in managing noise and enabling efficient, secure computations on GPU platforms.
+HEonGPU now provides comprehensive support for logic operations across the `BFV`, `BGV` and `CKKS` encryption schemes. In addition, the latest update introduces three new `CKKS` Bootstrapping types; two of which leverage `Bit` Bootstrapping and `Gate` Bootstrapping techniques, while the third employs `Slim` Bootstrapping, a method that is significantly more efficient than `Regular` Bootstrapping.  These enhancements not only broaden HEonGPU’s functionality but also significantly improve its performance in managing noise and enabling efficient, secure computations on GPU platforms.
 
 The Logic Operations supported: 
 - NOT, AND, NAND, OR, NOR, XOR, XNOR
