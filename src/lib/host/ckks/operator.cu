@@ -942,6 +942,29 @@ namespace heongpu
         HEONGPU_CUDA_CHECK(cudaGetLastError());
     }
 
+    __host__ std::vector<Data64>
+    HEOperator<Scheme::CKKS>::rounded_rns(double value, int count) const
+    {
+        // NTL handles values beyond 64 bits.
+        NTL::ZZ value_zz;
+        NTL::conv(value_zz, std::round(value));
+
+        std::vector<Data64> rns(count);
+        for (int i = 0; i < count; i++)
+        {
+            NTL::ZZ qi_zz;
+            NTL::conv(qi_zz,
+                      static_cast<long>(context_->prime_vector_[i].value));
+            NTL::ZZ value_mod = value_zz % qi_zz;
+            if (value_mod < 0)
+            {
+                value_mod += qi_zz;
+            }
+            rns[i] = NTL::to_long(value_mod);
+        }
+        return rns;
+    }
+
     __host__ void HEOperator<Scheme::CKKS>::add_constant_plain_complex_ckks(
         Ciphertext<Scheme::CKKS>& input1, Complex64 c,
         Ciphertext<Scheme::CKKS>& output, const cudaStream_t stream)
@@ -964,38 +987,10 @@ namespace heongpu
         double scaled_real = c.real() * input1.scale_;
         double scaled_imag = c.imag() * input1.scale_;
 
-        // Use NTL big integer to handle overflow
-        NTL::ZZ real_zz;
-        NTL::conv(real_zz, std::round(scaled_real));
-        NTL::ZZ imag_zz;
-        NTL::conv(imag_zz, std::round(scaled_imag));
-
-        // Compute RNS representation
-        std::vector<Data64> real_rns_host(current_decomp_count);
-        std::vector<Data64> imag_rns_host(current_decomp_count);
-
-        for (int i = 0; i < current_decomp_count; i++)
-        {
-            Data64 qi = context_->prime_vector_[i].value;
-            NTL::ZZ qi_zz;
-            NTL::conv(qi_zz, static_cast<long>(qi));
-
-            // Compute (real_zz % qi)
-            NTL::ZZ real_mod = real_zz % qi_zz;
-            if (real_mod < 0)
-            {
-                real_mod += qi_zz;
-            }
-            real_rns_host[i] = NTL::to_long(real_mod);
-
-            // Compute (imag_zz % qi)
-            NTL::ZZ imag_mod = imag_zz % qi_zz;
-            if (imag_mod < 0)
-            {
-                imag_mod += qi_zz;
-            }
-            imag_rns_host[i] = NTL::to_long(imag_mod);
-        }
+        std::vector<Data64> real_rns_host =
+            rounded_rns(scaled_real, current_decomp_count);
+        std::vector<Data64> imag_rns_host =
+            rounded_rns(scaled_imag, current_decomp_count);
 
         DeviceVector<Data64> real_rns(real_rns_host, stream);
         DeviceVector<Data64> imag_rns(imag_rns_host, stream);
@@ -1060,38 +1055,10 @@ namespace heongpu
         double scaled_real = c_real * scale_factor;
         double scaled_imag = c_imag * scale_factor;
 
-        // Use NTL big integer to handle overflow
-        NTL::ZZ real_zz;
-        NTL::conv(real_zz, std::round(scaled_real));
-        NTL::ZZ imag_zz;
-        NTL::conv(imag_zz, std::round(scaled_imag));
-
-        // Compute RNS representation
-        std::vector<Data64> real_rns_host(current_decomp_count);
-        std::vector<Data64> imag_rns_host(current_decomp_count);
-
-        for (int i = 0; i < current_decomp_count; i++)
-        {
-            Data64 qi = context_->prime_vector_[i].value;
-            NTL::ZZ qi_zz;
-            NTL::conv(qi_zz, static_cast<long>(qi));
-
-            // Compute (real_zz % qi)
-            NTL::ZZ real_mod = real_zz % qi_zz;
-            if (real_mod < 0)
-            {
-                real_mod += qi_zz;
-            }
-            real_rns_host[i] = NTL::to_long(real_mod);
-
-            // Compute (imag_zz % qi)
-            NTL::ZZ imag_mod = imag_zz % qi_zz;
-            if (imag_mod < 0)
-            {
-                imag_mod += qi_zz;
-            }
-            imag_rns_host[i] = NTL::to_long(imag_mod);
-        }
+        std::vector<Data64> real_rns_host =
+            rounded_rns(scaled_real, current_decomp_count);
+        std::vector<Data64> imag_rns_host =
+            rounded_rns(scaled_imag, current_decomp_count);
 
         DeviceVector<Data64> real_rns(real_rns_host, stream);
         DeviceVector<Data64> imag_rns(imag_rns_host, stream);
@@ -1361,15 +1328,15 @@ namespace heongpu
         const Ciphertext<Scheme::CKKS>& input2,
         Ciphertext<Scheme::CKKS>& output,
         const Relinkey<Scheme::CKKS>& relin_key, bool rescale,
-        const ExecutionOptions& options)
+        std::optional<double> double_angle, const ExecutionOptions& options)
     {
         if (run_automatic(input1, input2, false, options,
                           [&](const Ciphertext<Scheme::CKKS>& first,
                               const Ciphertext<Scheme::CKKS>& second)
                           {
-                              multiply_relinearize_operation(first, second,
-                                                             output, relin_key,
-                                                             rescale, options);
+                              multiply_relinearize_operation(
+                                  first, second, output, relin_key, rescale,
+                                  double_angle, options);
                           }))
         {
             return;
@@ -1418,7 +1385,7 @@ namespace heongpu
                                 const auto encoding = input1_.encoding_;
                                 multiply_relinearize_ckks(
                                     input1_, input2_, output_, relin_key,
-                                    rescale, options.stream_);
+                                    rescale, double_angle, options.stream_);
 
                                 output_.scheme_ = context_->scheme_;
                                 output_.context_id_ = context_->context_id_;
@@ -1443,7 +1410,7 @@ namespace heongpu
         Ciphertext<Scheme::CKKS>& input1, Ciphertext<Scheme::CKKS>& input2,
         Ciphertext<Scheme::CKKS>& output,
         const Relinkey<Scheme::CKKS>& relin_key, bool rescale,
-        const cudaStream_t stream)
+        std::optional<double> double_angle, const cudaStream_t stream)
     {
         if (input1.depth_ != input2.depth_)
         {
@@ -1505,8 +1472,17 @@ namespace heongpu
         const int output_count = current_decomp_count - (rescale ? 1 : 0);
         DeviceVector<Data64> output_memory(2 * context_->n * output_count,
                                            stream);
+        double scale = input1.scale_ * input2.scale_;
         if (rescale)
         {
+            // The double-angle constant at the scale of the product.
+            std::optional<DeviceVector<Data64>> constant;
+            if (double_angle)
+            {
+                constant.emplace(
+                    rounded_rns(*double_angle * scale, current_decomp_count),
+                    stream);
+            }
             const int location = rescale_table_location(depth);
             divide_round_lastq_rescale_ntt(
                 accumulator, input1.data(), input2.data(), output_memory.data(),
@@ -1517,6 +1493,7 @@ namespace heongpu
                 context_->rescaled_half_->data() + depth,
                 context_->rescaled_half_mod_->data() + location,
                 context_->rescaled_last_q_modinv_->data() + location,
+                double_angle.has_value(), constant ? constant->data() : nullptr,
                 context_->Q_size, context_->P_size, context_->Q_prime_size,
                 current_decomp_count, current_rns_mod_count, context_->n_power,
                 stream);
@@ -1534,7 +1511,6 @@ namespace heongpu
                 current_rns_mod_count, 2, 0, context_->n_power, stream);
         }
 
-        double scale = input1.scale_ * input2.scale_;
         if (rescale)
         {
             scale /= static_cast<double>(
@@ -3193,12 +3169,10 @@ namespace heongpu
         for (int i = 0; i < eval_mod_config_.double_angle_; i++)
         {
             sqrt2pi *= sqrt2pi;
-            multiply_relinearize(cipher_taylor, cipher_taylor, cipher_taylor,
-                                 relin_key, options);
-            add_inplace(cipher_taylor, cipher_taylor, options);
-            add_plain_complex(cipher_taylor, Complex64(-sqrt2pi, 0.0),
-                              cipher_taylor, options);
-            rescale_inplace(cipher_taylor, options);
+            // 2 * x^2 - sqrt2pi, rescaled.
+            multiply_relinearize_operation(cipher_taylor, cipher_taylor,
+                                           cipher_taylor, relin_key, true,
+                                           -sqrt2pi, options);
         }
 
         cipher_taylor.scale_ = prev_scale;

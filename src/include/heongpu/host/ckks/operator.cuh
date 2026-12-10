@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cmath>
 #include <functional>
+#include <optional>
 #include "gpuntt/ntt_merge/ntt.cuh"
 #include "gpufft/fft.cuh"
 #include <heongpu/kernel/addition.cuh>
@@ -1284,7 +1285,7 @@ namespace heongpu
             const ExecutionOptions& options = ExecutionOptions())
         {
             multiply_relinearize_operation(input1, input2, output, relin_key,
-                                           false, options);
+                                           false, std::nullopt, options);
         }
 
         /**
@@ -1306,7 +1307,7 @@ namespace heongpu
             const ExecutionOptions& options = ExecutionOptions())
         {
             multiply_relinearize_operation(input1, input2, output, relin_key,
-                                           true, options);
+                                           true, std::nullopt, options);
         }
 
         /**
@@ -2312,23 +2313,28 @@ namespace heongpu
                                     Ciphertext<Scheme::CKKS>& output,
                                     const cudaStream_t stream);
 
-        // multiply_relinearize and multiply_relinearize_rescale.
+        // multiply_relinearize and multiply_relinearize_rescale. With
+        // double_angle (and rescale), the product r is replaced by
+        // 2 * r + double_angle before the rescaling.
         __host__ void
         multiply_relinearize_operation(const Ciphertext<Scheme::CKKS>& input1,
                                        const Ciphertext<Scheme::CKKS>& input2,
                                        Ciphertext<Scheme::CKKS>& output,
                                        const Relinkey<Scheme::CKKS>& relin_key,
                                        bool rescale,
+                                       std::optional<double> double_angle,
                                        const ExecutionOptions& options);
 
         // multiply_ckks and relinearize_external_product_inplace_ckks, then
         // with rescale rescale_inplace_ckks_leveled, in one pipeline.
-        __host__ void
-        multiply_relinearize_ckks(Ciphertext<Scheme::CKKS>& input1,
-                                  Ciphertext<Scheme::CKKS>& input2,
-                                  Ciphertext<Scheme::CKKS>& output,
-                                  const Relinkey<Scheme::CKKS>& relin_key,
-                                  bool rescale, const cudaStream_t stream);
+        __host__ void multiply_relinearize_ckks(
+            Ciphertext<Scheme::CKKS>& input1, Ciphertext<Scheme::CKKS>& input2,
+            Ciphertext<Scheme::CKKS>& output,
+            const Relinkey<Scheme::CKKS>& relin_key, bool rescale,
+            std::optional<double> double_angle, const cudaStream_t stream);
+
+        // [round(value)]_q for the first count primes.
+        __host__ std::vector<Data64> rounded_rns(double value, int count) const;
 
         // Offset of the tables of rescale_inplace_ckks_leveled at depth.
         int rescale_table_location(int depth) const;

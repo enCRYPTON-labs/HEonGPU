@@ -1502,6 +1502,22 @@ namespace heongpu
             OPERATOR_GPU_64::mult(ct[offset + component_stride], b0, q), q);
     }
 
+    // 2 * value if doubled, plus constant (if given) in component 0.
+    __device__ __forceinline__ Data64 divide_round_lastq_double(
+        Data64 value, bool doubled, const Data64* constant, int component,
+        int limb, const Modulus64& q)
+    {
+        if (doubled)
+        {
+            value = OPERATOR_GPU_64::add(value, value, q);
+        }
+        if (constant && component == 0)
+        {
+            value = OPERATOR_GPU_64::add(value, constant[limb], q);
+        }
+        return value;
+    }
+
     // The rounding term of limb i of component c (block z = c * count + i,
     // or 2 * i + c with limb_major):
     // ModDown applied to 0, which depends only on the dropped limbs, and its
@@ -1644,13 +1660,14 @@ namespace heongpu
     // z = c * dropped_count + k, as
     // divide_round_lastq_ntt_inverse_first_kernel) and limb count - 1 of the
     // result without its rounding term, input * V + addend (block z = 2 *
-    // dropped_count + c).
+    // dropped_count + c), with the doubling and constant of the result.
     template <int LogN>
     __global__ void divide_round_lastq_rescale_inverse_first_kernel(
         const Data64* input, const Data64* ct, const Data64* ct2,
         Data64* output, const Data64* intt_table, Modulus64* modulus,
-        const Data64* inverse, int dropped_first, int dropped_count,
-        int location_step, int count, int stride)
+        const Data64* inverse, bool doubled, const Data64* constant,
+        int dropped_first, int dropped_count, int location_step, int count,
+        int stride)
     {
         using NTT = FusedNTT<LogN>;
         using Stage = typename NTT::InverseFirst;
@@ -1682,12 +1699,14 @@ namespace heongpu
             for (int e = 0; e < gpuntt::ThreadEntries::count; e++)
             {
                 const int j = NTT::coefficient(entries, e);
-                shared_memory[entries.position[e]] = OPERATOR_GPU_64::add(
+                const Data64 value = OPERATOR_GPU_64::add(
                     OPERATOR_GPU_64::mult(input_poly[j], v, q),
                     divide_round_lastq_addend(ct, ct2, component,
                                               (size_t(prime) << LogN) + j,
                                               size_t(count) << LogN, q),
                     q);
+                shared_memory[entries.position[e]] = divide_round_lastq_double(
+                    value, doubled, constant, component, prime, q);
             }
         }
         Stage().execute(shared_memory, intt_table + (size_t(prime) << LogN),
@@ -1696,14 +1715,14 @@ namespace heongpu
     }
 
     // Last INTT stage of limb count - 1 of the ModDown result (block z = c),
-    // plus its rounding term, stored rounded for the rescaling:
-    // [x + rescale_half]_q in place.
+    // plus its rounding term (doubled if doubled), stored rounded for the
+    // rescaling: [x + rescale_half]_q in place.
     template <int LogN>
     __global__ void divide_round_lastq_rescale_last_kernel(
         Data64* last, const Data64* rounded, const Data64* intt_table,
         Modulus64* modulus, const Data64* n_inverse, const Data64* half_mod,
-        const Data64* inverse, const Data64* rescale_half, int dropped_count,
-        int location_step, int count)
+        const Data64* inverse, const Data64* rescale_half, bool doubled,
+        int dropped_count, int location_step, int count)
     {
         using NTT = FusedNTT<LogN>;
         using Stage = typename NTT::InverseLast;
@@ -1725,22 +1744,26 @@ namespace heongpu
             const int j = NTT::coefficient(entries, e);
             Data64 x = OPERATOR_GPU_64::mult(shared_memory[entries.position[e]],
                                              n_inverse[limb], q);
-            x = OPERATOR_GPU_64::add(x,
-                                     divide_round_lastq_term<LogN>(
-                                         polys, j, limb, q, half_mod, inverse,
-                                         dropped_count, location_step),
-                                     q);
+            const Data64 term = divide_round_lastq_term<LogN>(
+                polys, j, limb, q, half_mod, inverse, dropped_count,
+                location_step);
+            x = OPERATOR_GPU_64::add(
+                x,
+                divide_round_lastq_double(term, doubled, nullptr, component,
+                                          limb, q),
+                q);
             poly[j] = OPERATOR_GPU_64::add(x, rescale_half[0], q);
         }
     }
 
-    // The rounding terms of ModDown and of the rescaling for limb i of
-    // component c (block z = 2 * i + c) and their first NTT stage.
+    // The rounding terms of ModDown (doubled if doubled) and of the
+    // rescaling for limb i of component c (block z = 2 * i + c) and their
+    // first NTT stage.
     template <int LogN>
     __global__ void divide_round_lastq_rescale_convert_kernel(
         const Data64* rounded, const Data64* last, Data64* output,
         const Data64* ntt_table, Modulus64* modulus, const Data64* half_mod,
-        const Data64* inverse, const Data64* rescale_half_mod,
+        const Data64* inverse, const Data64* rescale_half_mod, bool doubled,
         int dropped_count, int location_step, int count)
     {
         using NTT = FusedNTT<LogN>;
@@ -1761,11 +1784,13 @@ namespace heongpu
             const int j = NTT::coefficient(entries, e);
             Data64 r = OPERATOR_GPU_64::reduce_forced(last_poly[j], q);
             r = OPERATOR_GPU_64::sub(r, rescale_half_mod[limb], q);
-            shared_memory[entries.position[e]] =
-                OPERATOR_GPU_64::sub(divide_round_lastq_term<LogN>(
-                                         polys, j, limb, q, half_mod, inverse,
-                                         dropped_count, location_step),
-                                     r, q);
+            const Data64 term = divide_round_lastq_term<LogN>(
+                polys, j, limb, q, half_mod, inverse, dropped_count,
+                location_step);
+            shared_memory[entries.position[e]] = OPERATOR_GPU_64::sub(
+                divide_round_lastq_double(term, doubled, nullptr, component,
+                                          limb, q),
+                r, q);
         }
 
         Stage().execute(shared_memory, ntt_table + (size_t(limb) << LogN), q);
@@ -1773,15 +1798,16 @@ namespace heongpu
     }
 
     // Last NTT stage of the rounding terms and the result
-    // output_i = (input_i * V_i + term_i + addend_i) * rescale_inverse_i
-    // (count - 1 limbs per component).
+    // output_i = (input_i * V_i + addend_i + term_i) * rescale_inverse_i
+    // (count - 1 limbs per component), with the doubling and constant of the
+    // result applied to input_i * V_i + addend_i.
     template <int LogN>
     __global__ void divide_round_lastq_rescale_divide_kernel(
         Data64* converted, const Data64* input, const Data64* ct,
         const Data64* ct2, Data64* output, const Data64* ntt_table,
         Modulus64* modulus, const Data64* inverse,
-        const Data64* rescale_inverse, int dropped_count, int location_step,
-        int count, int stride)
+        const Data64* rescale_inverse, bool doubled, const Data64* constant,
+        int dropped_count, int location_step, int count, int stride)
     {
         using NTT = FusedNTT<LogN>;
         using Stage = typename NTT::ForwardLast;
@@ -1808,14 +1834,16 @@ namespace heongpu
         for (int e = 0; e < gpuntt::ThreadEntries::count; e++)
         {
             const int j = NTT::coefficient(entries, e);
-            Data64 value =
-                OPERATOR_GPU_64::add(OPERATOR_GPU_64::mult(input_poly[j], v, q),
-                                     shared_memory[entries.position[e]], q);
-            value = OPERATOR_GPU_64::add(
+            Data64 value = OPERATOR_GPU_64::add(
+                OPERATOR_GPU_64::mult(input_poly[j], v, q),
                 divide_round_lastq_addend(ct, ct2, component,
                                           (size_t(limb) << LogN) + j,
                                           size_t(count) << LogN, q),
-                value, q);
+                q);
+            value = divide_round_lastq_double(value, doubled, constant,
+                                              component, limb, q);
+            value = OPERATOR_GPU_64::add(value,
+                                         shared_memory[entries.position[e]], q);
             output_poly[j] = OPERATOR_GPU_64::mult(value, w, q);
         }
     }
@@ -2158,9 +2186,9 @@ namespace heongpu
         const Data64* intt_table, Modulus64* modulus, const Data64* n_inverse,
         const Data64* half, const Data64* half_mod, const Data64* inverse,
         const Data64* rescale_half, const Data64* rescale_half_mod,
-        const Data64* rescale_inverse, int dropped_first, int dropped_count,
-        int location_step, int count, int stride, int n_power,
-        cudaStream_t stream)
+        const Data64* rescale_inverse, bool doubled, const Data64* constant,
+        int dropped_first, int dropped_count, int location_step, int count,
+        int stride, int n_power, cudaStream_t stream)
     {
         if (dropped_count < 1 || dropped_count > kMaxDroppedPrimes || count < 2)
         {
@@ -2181,8 +2209,8 @@ namespace heongpu
                 launch_stage<typename NTT::InverseFirst>(
                     divide_round_lastq_rescale_inverse_first_kernel<LogN>,
                     2 * dropped_count + 2, stream, input, ct, ct2, dropped,
-                    intt_table, modulus, inverse, dropped_first, dropped_count,
-                    location_step, count, stride);
+                    intt_table, modulus, inverse, doubled, constant,
+                    dropped_first, dropped_count, location_step, count, stride);
                 HEONGPU_CUDA_CHECK(cudaGetLastError());
 
                 launch_stage<typename NTT::InverseLast>(
@@ -2204,21 +2232,22 @@ namespace heongpu
                 launch_stage<typename NTT::InverseLast>(
                     divide_round_lastq_rescale_last_kernel<LogN>, 2, stream,
                     last, dropped, intt_table, modulus, n_inverse, half_mod,
-                    inverse, rescale_half, dropped_count, location_step, count);
+                    inverse, rescale_half, doubled, dropped_count,
+                    location_step, count);
                 HEONGPU_CUDA_CHECK(cudaGetLastError());
 
                 launch_stage<typename NTT::ForwardFirst>(
                     divide_round_lastq_rescale_convert_kernel<LogN>,
                     2 * (count - 1), stream, dropped, last, converted,
                     ntt_table, modulus, half_mod, inverse, rescale_half_mod,
-                    dropped_count, location_step, count);
+                    doubled, dropped_count, location_step, count);
                 HEONGPU_CUDA_CHECK(cudaGetLastError());
 
                 launch_stage<typename NTT::ForwardLast>(
                     divide_round_lastq_rescale_divide_kernel<LogN>,
                     2 * (count - 1), stream, converted, input, ct, ct2, output,
-                    ntt_table, modulus, inverse, rescale_inverse, dropped_count,
-                    location_step, count, stride);
+                    ntt_table, modulus, inverse, rescale_inverse, doubled,
+                    constant, dropped_count, location_step, count, stride);
                 HEONGPU_CUDA_CHECK(cudaGetLastError());
             });
     }

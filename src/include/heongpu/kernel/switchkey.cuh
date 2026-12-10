@@ -195,10 +195,12 @@ namespace heongpu
      * @brief divide_round_lastq_ntt without error and permutation, with ct
      * (or ct * ct2) added to both components, followed by the rescaling by
      * the last kept prime count - 1 (rescale_half, rescale_half_mod and
-     * rescale_inverse as half, half_mod and inverse for that prime). The
-     * result equals the two operations one after the other; output gets
-     * count - 1 limbs per component. temp holds 2 * (count + dropped_count)
-     * polynomials.
+     * rescale_inverse as half, half_mod and inverse for that prime). With
+     * doubled, the ModDown result r is replaced by 2 * r before the
+     * rescaling, and constant (count limbs, NTT domain) if given is added to
+     * its component 0. The result equals the operations one after the
+     * other; output gets count - 1 limbs per component. temp holds 2 *
+     * (count + dropped_count) polynomials.
      */
     void divide_round_lastq_rescale_ntt(
         const Data64* input, const Data64* ct, const Data64* ct2,
@@ -206,9 +208,9 @@ namespace heongpu
         const Data64* intt_table, Modulus64* modulus, const Data64* n_inverse,
         const Data64* half, const Data64* half_mod, const Data64* inverse,
         const Data64* rescale_half, const Data64* rescale_half_mod,
-        const Data64* rescale_inverse, int dropped_first, int dropped_count,
-        int location_step, int count, int stride, int n_power,
-        cudaStream_t stream);
+        const Data64* rescale_inverse, bool doubled, const Data64* constant,
+        int dropped_first, int dropped_count, int location_step, int count,
+        int stride, int n_power, cudaStream_t stream);
 
     // TODO: Find efficient way!
     __global__ void global_memory_replace_kernel(Data64* input, Data64* output,
