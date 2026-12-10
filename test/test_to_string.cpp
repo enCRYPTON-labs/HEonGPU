@@ -118,6 +118,44 @@ TEST(HEonGPU, BFV_To_String)
     EXPECT_EQ(streamed(ciphertext), ciphertext.to_string());
 }
 
+TEST(HEonGPU, BGV_To_String)
+{
+    constexpr auto S = heongpu::Scheme::BGV;
+    auto context = heongpu::GenHEContext<S>(heongpu::sec_level_type::none);
+    context->set_poly_modulus_degree(degree);
+    context->set_coeff_modulus_bit_sizes({36, 36}, {37});
+    context->set_plain_modulus(1032193);
+    context->generate();
+
+    const std::string context_text =
+        "HEContext<BGV>(N=4096, Q=36+36 bits, P=37 bits, t=1032193, "
+        "security=none, id=0x" +
+        hex(context->context_id()) + ")";
+    EXPECT_EQ(context->to_string(), context_text);
+    EXPECT_EQ(streamed(context), context_text);
+
+    heongpu::HEKeyGenerator<S> generator(context);
+    auto secret_key = generator.secret_key();
+    auto public_key = generator.public_key(secret_key);
+    heongpu::HEEncoder<S> encoder(context);
+    heongpu::HEEncryptor<S> encryptor(context, public_key);
+    heongpu::HEArithmeticOperator<S> operators(context, encoder);
+
+    heongpu::Plaintext<S> plaintext(context);
+    encoder.encode(plaintext, std::vector<uint64_t>(degree, 3));
+    EXPECT_EQ(plaintext.to_string(),
+              "Plaintext<BGV>(size=4096, coefficient domain, device)");
+
+    auto ciphertext = encryptor.encrypt(plaintext);
+    operators.mod_switch_inplace(ciphertext);
+    const Data64 factor = ciphertext.correction_factor();
+    EXPECT_EQ(ciphertext.to_string(),
+              "Ciphertext<BGV>(N=4096, size=2, level=0, depth=1, correction "
+              "factor=" +
+                  std::to_string(factor) + ", NTT domain, device)");
+    EXPECT_EQ(streamed(ciphertext), ciphertext.to_string());
+}
+
 TEST(HEonGPU, Print_Parameters_Writes_To_A_Stream)
 {
     auto context = heongpu::GenHEContext<heongpu::Scheme::CKKS>(

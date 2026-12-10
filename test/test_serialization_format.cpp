@@ -178,8 +178,9 @@ namespace
       protected:
         static constexpr heongpu::Scheme S = T::value;
         static constexpr heongpu::scheme_type scheme_id =
-            S == heongpu::Scheme::CKKS ? heongpu::scheme_type::ckks
-                                       : heongpu::scheme_type::bfv;
+            S == heongpu::Scheme::CKKS  ? heongpu::scheme_type::ckks
+            : S == heongpu::Scheme::BFV ? heongpu::scheme_type::bfv
+                                        : heongpu::scheme_type::bgv;
         Party<S> a{make_context<S>(0)};
 
         // Checks the v2 header.
@@ -202,7 +203,8 @@ namespace
     template <heongpu::Scheme V>
     using SchemeValue = std::integral_constant<heongpu::Scheme, V>;
     using Schemes = ::testing::Types<SchemeValue<heongpu::Scheme::CKKS>,
-                                     SchemeValue<heongpu::Scheme::BFV>>;
+                                     SchemeValue<heongpu::Scheme::BFV>,
+                                     SchemeValue<heongpu::Scheme::BGV>>;
 } // namespace
 
 TYPED_TEST_SUITE(SerializationFormat, Schemes);

@@ -74,6 +74,59 @@ TEST(HEonGPU, BFV_Galoiskey_Range_Is_Chosen_At_Run_Time)
     EXPECT_THROW(heongpu::Galoiskey<S>(context, -1), heongpu::ParameterError);
 }
 
+TEST(HEonGPU, BGV_Galoiskey_Range_Is_Chosen_At_Run_Time)
+{
+    constexpr auto S = heongpu::Scheme::BGV;
+    auto context = heongpu::GenHEContext<S>(heongpu::sec_level_type::none);
+    context->set_poly_modulus_degree(degree);
+    context->set_coeff_modulus_bit_sizes({36, 36}, {37});
+    context->set_plain_modulus(1032193);
+    context->generate();
+
+    heongpu::HEKeyGenerator<S> generator(context);
+    heongpu::Secretkey<S> secret_key(context);
+    generator.generate_secret_key(secret_key);
+    heongpu::Publickey<S> public_key(context);
+    generator.generate_public_key(public_key, secret_key);
+    heongpu::HEEncoder<S> encoder(context);
+    heongpu::HEEncryptor<S> encryptor(context, public_key);
+    heongpu::HEDecryptor<S> decryptor(context, secret_key);
+    heongpu::HEArithmeticOperator<S> operators(context, encoder);
+
+    std::vector<uint64_t> message(degree);
+    for (int i = 0; i < degree; i++)
+    {
+        message[i] = i;
+    }
+    heongpu::Plaintext<S> plaintext(context);
+    encoder.encode(plaintext, message);
+    heongpu::Ciphertext<S> input(context);
+    encryptor.encrypt(input, plaintext);
+
+    heongpu::Galoiskey<S> default_key(context);
+    generator.generate_galois_key(default_key, secret_key);
+    heongpu::Ciphertext<S> output(context);
+    EXPECT_THROW(operators.rotate_rows(input, output, default_key, large_shift),
+                 heongpu::KeyNotFoundError);
+
+    heongpu::Galoiskey<S> wide_key(context, 9);
+    generator.generate_galois_key(wide_key, secret_key);
+    operators.rotate_rows(input, output, wide_key, large_shift);
+    heongpu::Plaintext<S> result_plaintext(context);
+    decryptor.decrypt(result_plaintext, output);
+    std::vector<uint64_t> result;
+    encoder.decode(result, result_plaintext);
+    for (int i = 0; i < degree; i++)
+    {
+        const int row = i / row_size;
+        const int expected =
+            row * row_size + (i % row_size + large_shift) % row_size;
+        ASSERT_EQ(result[i], message[expected]) << "slot " << i;
+    }
+
+    EXPECT_THROW(heongpu::Galoiskey<S>(context, -1), heongpu::ParameterError);
+}
+
 TEST(HEonGPU, CKKS_Galoiskey_Range_Is_Chosen_At_Run_Time)
 {
     constexpr auto S = heongpu::Scheme::CKKS;

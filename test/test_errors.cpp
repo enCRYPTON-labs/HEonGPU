@@ -244,6 +244,37 @@ TEST(HEonGPU, ContextMismatchError_For_A_Key_Of_Other_Digits)
     EXPECT_TRUE(contains(message, "splits Q into 2")) << message;
 }
 
+TEST(HEonGPU, BGV_LevelMismatchError_Reports_Both_Depths)
+{
+    constexpr auto S = heongpu::Scheme::BGV;
+    auto context = heongpu::GenHEContext<S>(heongpu::sec_level_type::none);
+    context->set_poly_modulus_degree(4096);
+    context->set_coeff_modulus_bit_sizes({36, 36}, {37});
+    context->set_plain_modulus(1032193);
+    context->generate();
+    heongpu::HEKeyGenerator<S> generator(context);
+    auto secret_key = generator.secret_key();
+    auto public_key = generator.public_key(secret_key);
+    heongpu::HEEncoder<S> encoder(context);
+    heongpu::HEEncryptor<S> encryptor(context, public_key);
+    heongpu::HEArithmeticOperator<S> operators(context, encoder);
+
+    auto x = encryptor.encrypt(encoder.encode(std::vector<uint64_t>(4096, 1)));
+    auto y = operators.mod_switch(x);
+    try
+    {
+        operators.add(x, y);
+        FAIL() << "no LevelMismatchError";
+    }
+    catch (const heongpu::LevelMismatchError& error)
+    {
+        EXPECT_NE(std::string(error.what()).find("(depth 0 and 1)"),
+                  std::string::npos)
+            << error.what();
+    }
+    EXPECT_THROW(operators.mod_switch(y), heongpu::LevelMismatchError);
+}
+
 TEST(HEonGPU, KeyNotFoundError_Reports_The_Missing_Step)
 {
     constexpr auto bfv = heongpu::Scheme::BFV;

@@ -185,6 +185,116 @@ TEST(Inputs, BFV_Operations_Leave_Their_Inputs)
     }
 }
 
+TEST(Inputs, BGV_Operations_Leave_Their_Inputs)
+{
+    constexpr auto S = heongpu::Scheme::BGV;
+    using Ciphertext = heongpu::Ciphertext<S>;
+    auto context = heongpu::GenHEContext<S>();
+    context->set_poly_modulus_degree(degree);
+    context->set_coeff_modulus_default_values(1);
+    context->set_plain_modulus(1032193);
+    context->generate();
+    heongpu::HEKeyGenerator<S> keygen(context);
+    auto secret_key = keygen.secret_key();
+    auto public_key = keygen.public_key(secret_key);
+    auto relin_key0 = keygen.relin_key(secret_key);
+    auto galois_key0 = keygen.galois_key(secret_key);
+    heongpu::HEEncoder<S> encoder(context);
+    heongpu::HEEncryptor<S> encryptor(context, public_key);
+    heongpu::HEArithmeticOperator<S> operators(context, encoder);
+    heongpu::HELogicOperator<S> logic(context, encoder);
+
+    std::vector<uint64_t> message(degree);
+    for (int i = 0; i < degree; i++)
+    {
+        message[i] = i % 2;
+    }
+    auto plain0 = encoder.encode(message);
+    auto x0 = encryptor.encrypt(plain0);
+    auto y0 = encryptor.encrypt(plain0);
+
+    for (placement where : placements)
+    {
+        SCOPED_TRACE(static_cast<int>(where));
+        const auto options = options_for(where);
+        const auto x = placed(x0, where);
+        const auto y = placed(y0, where);
+        const auto plain = placed(plain0, where);
+        const auto relin_key = placed(relin_key0, where);
+        const auto galois_key = placed(galois_key0, where);
+        Ciphertext out(context);
+
+        expect_unchanged(
+            "add", [&] { operators.add(x, y, out, options); }, x, y);
+        expect_unchanged(
+            "sub", [&] { operators.sub(x, y, out, options); }, x, y);
+        expect_unchanged(
+            "negate", [&] { operators.negate(x, out, options); }, x);
+        expect_unchanged(
+            "add_plain", [&] { operators.add_plain(x, plain, out, options); },
+            x, plain);
+        expect_unchanged(
+            "sub_plain", [&] { operators.sub_plain(x, plain, out, options); },
+            x, plain);
+        expect_unchanged(
+            "multiply_plain",
+            [&] { operators.multiply_plain(x, plain, out, options); }, x,
+            plain);
+        expect_unchanged(
+            "multiply", [&] { operators.multiply(x, y, out, options); }, x, y);
+        expect_unchanged(
+            "relinearize_inplace",
+            [&]
+            {
+                operators.multiply(x, y, out, options);
+                operators.relinearize_inplace(out, relin_key, options);
+            },
+            x, y, relin_key);
+        expect_unchanged(
+            "rotate_rows",
+            [&] { operators.rotate_rows(x, out, galois_key, 1, options); }, x,
+            galois_key);
+        expect_unchanged(
+            "rotate_columns",
+            [&] { operators.rotate_columns(x, out, galois_key, options); }, x,
+            galois_key);
+        expect_unchanged(
+            "rotate_rows_hoisted",
+            [&] {
+                operators.rotate_rows_hoisted(x, galois_key, {1, 2}, options);
+            },
+            x, galois_key);
+        expect_unchanged(
+            "add_inplace",
+            [&]
+            {
+                Ciphertext z = x;
+                operators.add_inplace(z, y, options);
+            },
+            x, y);
+        expect_unchanged(
+            "multiply_relinearize",
+            [&]
+            { operators.multiply_relinearize(x, y, out, relin_key, options); },
+            x, y, relin_key);
+        expect_unchanged(
+            "mod_switch", [&] { operators.mod_switch(x, out, options); }, x);
+        expect_unchanged(
+            "mod_switch_to",
+            [&] { operators.mod_switch_to(x, out, 1, 5, options); }, x);
+        expect_unchanged(
+            "mod_drop", [&] { operators.mod_drop(x, out, options); }, x);
+        expect_unchanged(
+            "AND", [&] { logic.AND(x, y, out, relin_key, options); }, x, y,
+            relin_key);
+        expect_unchanged(
+            "XOR", [&] { logic.XOR(x, y, out, relin_key, options); }, x, y,
+            relin_key);
+        expect_unchanged(
+            "NOT", [&] { logic.NOT(x, out, options); }, x);
+    }
+}
+
 TEST(Inputs, BFV_NOT_Leaves_Its_Input)
 {
     constexpr auto S = heongpu::Scheme::BFV;
@@ -568,6 +678,7 @@ template <typename T> class InputsOfSchemes : public ::testing::Test
 };
 using SchemeTypes = ::testing::Types<
     std::integral_constant<heongpu::Scheme, heongpu::Scheme::BFV>,
+    std::integral_constant<heongpu::Scheme, heongpu::Scheme::BGV>,
     std::integral_constant<heongpu::Scheme, heongpu::Scheme::CKKS>>;
 TYPED_TEST_SUITE(InputsOfSchemes, SchemeTypes);
 
@@ -576,7 +687,7 @@ TYPED_TEST(InputsOfSchemes, Encryption_Decryption_And_Keys_Leave_Their_Inputs)
     constexpr auto S = TypeParam::value;
     heongpu::HEParams<S> params;
     params.multiplicative_depth = 2;
-    if constexpr (S == heongpu::Scheme::BFV)
+    if constexpr (S != heongpu::Scheme::CKKS)
     {
         params.plain_modulus_bit_size = 20;
     }
@@ -589,7 +700,7 @@ TYPED_TEST(InputsOfSchemes, Encryption_Decryption_And_Keys_Leave_Their_Inputs)
     const std::size_t n = context->get_poly_modulus_degree();
     auto plain0 = [&]
     {
-        if constexpr (S == heongpu::Scheme::BFV)
+        if constexpr (S != heongpu::Scheme::CKKS)
             return encoder.encode(std::vector<uint64_t>(n, 3));
         else
             return encoder.encode(std::vector<double>(n / 2, 0.5),
@@ -638,7 +749,7 @@ TYPED_TEST(InputsOfSchemes, Encryption_Decryption_And_Keys_Leave_Their_Inputs)
             "decoding",
             [&]
             {
-                if constexpr (S == heongpu::Scheme::BFV)
+                if constexpr (S != heongpu::Scheme::CKKS)
                 {
                     std::vector<uint64_t> values;
                     encoder.decode(values, decrypted_placed, options);

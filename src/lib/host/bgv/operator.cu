@@ -615,6 +615,80 @@ namespace heongpu
             options, (&input1 == &output));
     }
 
+    __host__ void HEOperator<Scheme::BGV>::mod_switch_to(
+        const Ciphertext<Scheme::BGV>& input1, Ciphertext<Scheme::BGV>& output,
+        int depth, Data64 correction_factor, const ExecutionOptions& options)
+    {
+        input1.validate_context(context_);
+
+        if ((depth < input1.depth_) || (depth >= context_->Q_size))
+        {
+            throw LevelMismatchError(error_message(
+                "Invalid depth ", depth, "! Expected ", input1.depth_, " to ",
+                context_->Q_size - 1, " for a ciphertext of depth ",
+                input1.depth_, "."));
+        }
+        if (correction_factor >= context_->plain_modulus_.value)
+        {
+            throw ParameterError(error_message(
+                "Invalid correction factor ", correction_factor,
+                "! Expected 0 to ", context_->plain_modulus_.value - 1, "."));
+        }
+        if ((correction_factor != 0) && (depth == input1.depth_) &&
+            (correction_factor != input1.correction_factor_))
+        {
+            throw LevelMismatchError(
+                "The correction factor can only be changed with at least one "
+                "mod_switch!");
+        }
+
+        const Modulus64 plain_mod = context_->plain_modulus_;
+        Ciphertext<Scheme::BGV> current = input1;
+        if ((correction_factor != 0) && (depth > input1.depth_))
+        {
+            // The correction factor the switches give, and the constant that
+            // makes it correction_factor.
+            Data64 switched = input1.correction_factor_;
+            for (int d = input1.depth_; d < depth; d++)
+            {
+                switched = OPERATOR64::mult(
+                    switched,
+                    context_->prime_inverse_mod_t_[context_->Q_size - 1 - d],
+                    plain_mod);
+            }
+            const Data64 constant = OPERATOR64::mult(
+                correction_factor, OPERATOR64::modinv(switched, plain_mod),
+                plain_mod);
+            if (constant != 1)
+            {
+                const int cipher_size =
+                    current.relinearization_required_ ? 3 : 2;
+                const int count = context_->Q_size - current.depth_;
+                input_storage_manager(
+                    current,
+                    [&](Ciphertext<Scheme::BGV>& current_)
+                    {
+                        addition_scaled_bgv<<<dim3((context_->n >> 8), count,
+                                                   cipher_size),
+                                              256, 0, options.stream_>>>(
+                            current_.data(), current_.data(), current_.data(),
+                            context_->modulus_->data(), constant, 0,
+                            plain_mod.value, false, context_->n_power);
+                        HEONGPU_CUDA_CHECK(cudaGetLastError());
+                        current_.correction_factor_ = OPERATOR64::mult(
+                            current_.correction_factor_, constant, plain_mod);
+                    },
+                    options, true);
+            }
+        }
+
+        while (current.depth_ < depth)
+        {
+            mod_switch_inplace(current, options);
+        }
+        output = std::move(current);
+    }
+
     __host__ void HEOperator<Scheme::BGV>::transform_to_ntt(
         const Plaintext<Scheme::BGV>& input1, Plaintext<Scheme::BGV>& output,
         const ExecutionOptions& options)
@@ -1473,6 +1547,188 @@ namespace heongpu
         HEContext<Scheme::BGV> context, HEEncoder<Scheme::BGV>& encoder)
         : HEOperator<Scheme::BGV>(context, encoder)
     {
+    }
+
+    HELogicOperator<Scheme::BGV>::HELogicOperator(
+        HEContext<Scheme::BGV> context, HEEncoder<Scheme::BGV>& encoder)
+        : HEOperator<Scheme::BGV>(context, encoder)
+    {
+        one_ = Plaintext<Scheme::BGV>(context_);
+        encoder.encode(one_, std::vector<uint64_t>(context_->n, 1));
+        transform_to_ntt_inplace(one_);
+    }
+
+    __host__ void
+    HELogicOperator<Scheme::BGV>::NOT(const Ciphertext<Scheme::BGV>& input1,
+                                      Ciphertext<Scheme::BGV>& output,
+                                      const ExecutionOptions& options)
+    {
+        const ExecutionOptions inner =
+            ExecutionOptions().set_stream(options.stream_);
+        Ciphertext<Scheme::BGV> result =
+            add_plain(negate(input1, inner), one_, inner);
+        output = std::move(result);
+        if (options.storage_ == storage_type::host)
+        {
+            output.store_in_host(options.stream_);
+        }
+    }
+
+    __host__ void HELogicOperator<Scheme::BGV>::apply_gate(
+        gate type, const Ciphertext<Scheme::BGV>& input1,
+        const Ciphertext<Scheme::BGV>* input2,
+        const Plaintext<Scheme::BGV>* plain, Ciphertext<Scheme::BGV>& output,
+        const Relinkey<Scheme::BGV>* relin_key, const ExecutionOptions& options)
+    {
+        const ExecutionOptions inner =
+            ExecutionOptions().set_stream(options.stream_);
+
+        Ciphertext<Scheme::BGV> product =
+            input2 ? multiply_relinearize(input1, *input2, *relin_key, inner)
+                   : multiply_plain(input1, *plain, inner);
+
+        Ciphertext<Scheme::BGV> result;
+        if ((type == gate::and_gate) || (type == gate::nand_gate))
+        {
+            result = std::move(product);
+        }
+        else
+        {
+            Ciphertext<Scheme::BGV> sum =
+                input2 ? add(input1, *input2, inner)
+                       : add_plain(input1, *plain, inner);
+            if ((type == gate::xor_gate) || (type == gate::xnor_gate))
+            {
+                product = add(product, product, inner);
+            }
+            result = sub(sum, product, inner);
+        }
+
+        if ((type == gate::nand_gate) || (type == gate::nor_gate) ||
+            (type == gate::xnor_gate))
+        {
+            result = add_plain(negate(result, inner), one_, inner);
+        }
+
+        output = std::move(result);
+        if (options.storage_ == storage_type::host)
+        {
+            output.store_in_host(options.stream_);
+        }
+    }
+
+    __host__ void HELogicOperator<Scheme::BGV>::AND(
+        const Ciphertext<Scheme::BGV>& input1,
+        const Ciphertext<Scheme::BGV>& input2, Ciphertext<Scheme::BGV>& output,
+        const Relinkey<Scheme::BGV>& relin_key, const ExecutionOptions& options)
+    {
+        apply_gate(gate::and_gate, input1, &input2, nullptr, output, &relin_key,
+                   options);
+    }
+
+    __host__ void
+    HELogicOperator<Scheme::BGV>::AND(const Ciphertext<Scheme::BGV>& input1,
+                                      const Plaintext<Scheme::BGV>& input2,
+                                      Ciphertext<Scheme::BGV>& output,
+                                      const ExecutionOptions& options)
+    {
+        apply_gate(gate::and_gate, input1, nullptr, &input2, output, nullptr,
+                   options);
+    }
+
+    __host__ void HELogicOperator<Scheme::BGV>::OR(
+        const Ciphertext<Scheme::BGV>& input1,
+        const Ciphertext<Scheme::BGV>& input2, Ciphertext<Scheme::BGV>& output,
+        const Relinkey<Scheme::BGV>& relin_key, const ExecutionOptions& options)
+    {
+        apply_gate(gate::or_gate, input1, &input2, nullptr, output, &relin_key,
+                   options);
+    }
+
+    __host__ void
+    HELogicOperator<Scheme::BGV>::OR(const Ciphertext<Scheme::BGV>& input1,
+                                     const Plaintext<Scheme::BGV>& input2,
+                                     Ciphertext<Scheme::BGV>& output,
+                                     const ExecutionOptions& options)
+    {
+        apply_gate(gate::or_gate, input1, nullptr, &input2, output, nullptr,
+                   options);
+    }
+
+    __host__ void HELogicOperator<Scheme::BGV>::XOR(
+        const Ciphertext<Scheme::BGV>& input1,
+        const Ciphertext<Scheme::BGV>& input2, Ciphertext<Scheme::BGV>& output,
+        const Relinkey<Scheme::BGV>& relin_key, const ExecutionOptions& options)
+    {
+        apply_gate(gate::xor_gate, input1, &input2, nullptr, output, &relin_key,
+                   options);
+    }
+
+    __host__ void
+    HELogicOperator<Scheme::BGV>::XOR(const Ciphertext<Scheme::BGV>& input1,
+                                      const Plaintext<Scheme::BGV>& input2,
+                                      Ciphertext<Scheme::BGV>& output,
+                                      const ExecutionOptions& options)
+    {
+        apply_gate(gate::xor_gate, input1, nullptr, &input2, output, nullptr,
+                   options);
+    }
+
+    __host__ void HELogicOperator<Scheme::BGV>::NAND(
+        const Ciphertext<Scheme::BGV>& input1,
+        const Ciphertext<Scheme::BGV>& input2, Ciphertext<Scheme::BGV>& output,
+        const Relinkey<Scheme::BGV>& relin_key, const ExecutionOptions& options)
+    {
+        apply_gate(gate::nand_gate, input1, &input2, nullptr, output,
+                   &relin_key, options);
+    }
+
+    __host__ void
+    HELogicOperator<Scheme::BGV>::NAND(const Ciphertext<Scheme::BGV>& input1,
+                                       const Plaintext<Scheme::BGV>& input2,
+                                       Ciphertext<Scheme::BGV>& output,
+                                       const ExecutionOptions& options)
+    {
+        apply_gate(gate::nand_gate, input1, nullptr, &input2, output, nullptr,
+                   options);
+    }
+
+    __host__ void HELogicOperator<Scheme::BGV>::NOR(
+        const Ciphertext<Scheme::BGV>& input1,
+        const Ciphertext<Scheme::BGV>& input2, Ciphertext<Scheme::BGV>& output,
+        const Relinkey<Scheme::BGV>& relin_key, const ExecutionOptions& options)
+    {
+        apply_gate(gate::nor_gate, input1, &input2, nullptr, output, &relin_key,
+                   options);
+    }
+
+    __host__ void
+    HELogicOperator<Scheme::BGV>::NOR(const Ciphertext<Scheme::BGV>& input1,
+                                      const Plaintext<Scheme::BGV>& input2,
+                                      Ciphertext<Scheme::BGV>& output,
+                                      const ExecutionOptions& options)
+    {
+        apply_gate(gate::nor_gate, input1, nullptr, &input2, output, nullptr,
+                   options);
+    }
+
+    __host__ void HELogicOperator<Scheme::BGV>::XNOR(
+        const Ciphertext<Scheme::BGV>& input1,
+        const Ciphertext<Scheme::BGV>& input2, Ciphertext<Scheme::BGV>& output,
+        const Relinkey<Scheme::BGV>& relin_key, const ExecutionOptions& options)
+    {
+        apply_gate(gate::xnor_gate, input1, &input2, nullptr, output,
+                   &relin_key, options);
+    }
+
+    __host__ void
+    HELogicOperator<Scheme::BGV>::XNOR(const Ciphertext<Scheme::BGV>& input1,
+                                       const Plaintext<Scheme::BGV>& input2,
+                                       Ciphertext<Scheme::BGV>& output,
+                                       const ExecutionOptions& options)
+    {
+        apply_gate(gate::xnor_gate, input1, nullptr, &input2, output, nullptr,
+                   options);
     }
 
 } // namespace heongpu

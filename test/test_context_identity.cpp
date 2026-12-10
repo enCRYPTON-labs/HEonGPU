@@ -314,3 +314,137 @@ TEST_F(BFVContextIdentity, Operation_Results_Keep_The_Context)
     EXPECT_THROW(operators_a.add(ciphertext_a, product_b, output),
                  heongpu::ContextMismatchError);
 }
+
+namespace
+{
+    using BGVParty = Party<heongpu::Scheme::BGV>;
+
+    heongpu::HEContext<heongpu::Scheme::BGV>
+    make_bgv_context(const std::vector<int>& q_bits)
+    {
+        auto context = heongpu::GenHEContext<heongpu::Scheme::BGV>(
+            heongpu::sec_level_type::none);
+        context->set_poly_modulus_degree(degree);
+        context->set_coeff_modulus_bit_sizes(q_bits, {37});
+        context->set_plain_modulus(1032193);
+        context->generate();
+        return context;
+    }
+
+    heongpu::Plaintext<heongpu::Scheme::BGV> encode(BGVParty& party,
+                                                    uint64_t value)
+    {
+        heongpu::Plaintext<heongpu::Scheme::BGV> plaintext(party.context);
+        party.encoder.encode(plaintext, std::vector<uint64_t>(degree, value));
+        return plaintext;
+    }
+
+    heongpu::Ciphertext<heongpu::Scheme::BGV> encrypt(BGVParty& party,
+                                                      uint64_t value)
+    {
+        auto plaintext = encode(party, value);
+        heongpu::HEEncryptor<heongpu::Scheme::BGV> encryptor(party.context,
+                                                             party.public_key);
+        heongpu::Ciphertext<heongpu::Scheme::BGV> ciphertext(party.context);
+        encryptor.encrypt(ciphertext, plaintext);
+        return ciphertext;
+    }
+
+    class BGVContextIdentity : public ::testing::Test
+    {
+      protected:
+        BGVParty a{make_bgv_context({36, 36})};
+        BGVParty b{make_bgv_context({35, 35})};
+    };
+} // namespace
+
+TEST_F(BGVContextIdentity, Ciphertext_Of_Another_Context_Is_Rejected)
+{
+    auto ciphertext_a = encrypt(a, 3);
+    auto ciphertext_b = encrypt(b, 3);
+    heongpu::HEArithmeticOperator<heongpu::Scheme::BGV> operators_b(b.context,
+                                                                    b.encoder);
+    heongpu::Ciphertext<heongpu::Scheme::BGV> output(b.context);
+
+    EXPECT_THROW(operators_b.add(ciphertext_a, ciphertext_b, output),
+                 std::invalid_argument);
+    EXPECT_THROW(operators_b.add(ciphertext_b, ciphertext_a, output),
+                 std::invalid_argument);
+    EXPECT_THROW(operators_b.multiply(ciphertext_a, ciphertext_b, output),
+                 std::invalid_argument);
+    EXPECT_THROW(operators_b.negate(ciphertext_a, output),
+                 std::invalid_argument);
+    EXPECT_NO_THROW(operators_b.add(ciphertext_b, ciphertext_b, output));
+}
+
+TEST_F(BGVContextIdentity, Plaintext_Of_Another_Context_Is_Rejected)
+{
+    auto ciphertext_b = encrypt(b, 3);
+    auto plaintext_a = encode(a, 5);
+    heongpu::HEArithmeticOperator<heongpu::Scheme::BGV> operators_b(b.context,
+                                                                    b.encoder);
+    heongpu::Ciphertext<heongpu::Scheme::BGV> output(b.context);
+
+    EXPECT_THROW(operators_b.add_plain(ciphertext_b, plaintext_a, output),
+                 std::invalid_argument);
+    EXPECT_THROW(operators_b.multiply_plain(ciphertext_b, plaintext_a, output),
+                 std::invalid_argument);
+
+    heongpu::HEEncryptor<heongpu::Scheme::BGV> encryptor_b(b.context,
+                                                           b.public_key);
+    EXPECT_THROW(encryptor_b.encrypt(output, plaintext_a),
+                 std::invalid_argument);
+}
+
+TEST_F(BGVContextIdentity, Decryption_With_Another_Context_Is_Rejected)
+{
+    auto ciphertext_a = encrypt(a, 3);
+    heongpu::HEDecryptor<heongpu::Scheme::BGV> decryptor_b(b.context,
+                                                           b.secret_key);
+    heongpu::Plaintext<heongpu::Scheme::BGV> plaintext(b.context);
+    EXPECT_THROW(decryptor_b.decrypt(plaintext, ciphertext_a),
+                 std::invalid_argument);
+}
+
+TEST_F(BGVContextIdentity, Keys_Of_Another_Context_Are_Rejected)
+{
+    auto ciphertext_b = encrypt(b, 3);
+    heongpu::HEArithmeticOperator<heongpu::Scheme::BGV> operators_b(b.context,
+                                                                    b.encoder);
+    heongpu::Ciphertext<heongpu::Scheme::BGV> product(b.context);
+    operators_b.multiply(ciphertext_b, ciphertext_b, product);
+    EXPECT_THROW(operators_b.relinearize_inplace(product, a.relin_key),
+                 std::invalid_argument);
+
+    EXPECT_THROW(
+        heongpu::HEEncryptor<heongpu::Scheme::BGV>(b.context, a.public_key),
+        std::invalid_argument);
+}
+
+TEST_F(BGVContextIdentity, Same_Parameters_Give_Compatible_Contexts)
+{
+    BGVParty a2{make_bgv_context({36, 36})};
+    auto ciphertext_a = encrypt(a, 3);
+    auto ciphertext_a2 = encrypt(a2, 4);
+    heongpu::HEArithmeticOperator<heongpu::Scheme::BGV> operators_a2(
+        a2.context, a2.encoder);
+    heongpu::Ciphertext<heongpu::Scheme::BGV> output(a2.context);
+    EXPECT_NO_THROW(operators_a2.add(ciphertext_a, ciphertext_a2, output));
+}
+
+TEST_F(BGVContextIdentity, Operation_Results_Keep_The_Context)
+{
+    auto ciphertext_a = encrypt(a, 3);
+    auto ciphertext_b = encrypt(b, 3);
+    heongpu::HEArithmeticOperator<heongpu::Scheme::BGV> operators_a(a.context,
+                                                                    a.encoder);
+    heongpu::HEArithmeticOperator<heongpu::Scheme::BGV> operators_b(b.context,
+                                                                    b.encoder);
+
+    heongpu::Ciphertext<heongpu::Scheme::BGV> product_b;
+    operators_b.multiply(ciphertext_b, ciphertext_b, product_b);
+    operators_b.relinearize_inplace(product_b, b.relin_key);
+    heongpu::Ciphertext<heongpu::Scheme::BGV> output;
+    EXPECT_THROW(operators_a.add(ciphertext_a, product_b, output),
+                 heongpu::ContextMismatchError);
+}

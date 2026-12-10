@@ -39,6 +39,9 @@ set(EXECUTABLES
     bgv_mod_switch_testcases test_bgv_mod_switch.cpp
     bgv_multiplication_testcases test_bgv_multiplication.cpp
     bgv_rotation_testcases test_bgv_rotation.cpp
+    bgv_parameters_testcases test_bgv_parameters.cpp
+    bgv_session_testcases test_bgv_session.cpp
+    bgv_logic_testcases test_bgv_logic.cpp
 
     ckks_addition_testcases test_ckks_addition.cpp
     ckks_encoding_testcases test_ckks_encoding.cpp

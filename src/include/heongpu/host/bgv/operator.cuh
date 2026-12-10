@@ -275,6 +275,26 @@ namespace heongpu
         }
 
         /**
+         * @brief Switches a ciphertext down to depth with mod_switch. With
+         * correction_factor != 0 the result has that correction factor: the
+         * ciphertext is first multiplied by a constant, whose noise the
+         * first mod_switch removes, so that additions with ciphertexts of
+         * this correction factor need no balancing.
+         *
+         * @param input1 Input ciphertext, of two components and at most at
+         * depth.
+         * @param output Ciphertext where the result is stored.
+         * @param depth Depth of the result.
+         * @param correction_factor Correction factor of the result (from 1 to
+         * t - 1), or 0 for the one mod_switch gives.
+         */
+        __host__ void
+        mod_switch_to(const Ciphertext<Scheme::BGV>& input1,
+                      Ciphertext<Scheme::BGV>& output, int depth,
+                      Data64 correction_factor = 0,
+                      const ExecutionOptions& options = ExecutionOptions());
+
+        /**
          * @brief Transforms a plaintext of the encoder to the NTT domain,
          * lifted to all primes of Q, which saves the transformation in repeated
          * add_plain, sub_plain and multiply_plain at any level.
@@ -858,6 +878,421 @@ namespace heongpu
          */
         HEArithmeticOperator(HEContext<Scheme::BGV> context,
                              HEEncoder<Scheme::BGV>& encoder);
+    };
+
+    /**
+     * @brief HELogicOperator performs logic gates on the bits, 0 or 1, in the
+     * slots of BGV ciphertexts, with the arithmetic of HEOperator: NOT(a) =
+     * 1 - a, AND(a, b) = a b, OR(a, b) = a + b - a b, XOR(a, b) =
+     * a + b - 2 a b, and NAND, NOR and XNOR are their NOT. The operands need
+     * the same level; a gate of two ciphertexts uses one multiplication,
+     * after which mod_switch brings the noise down.
+     */
+    template <>
+    class HELogicOperator<Scheme::BGV> : private HEOperator<Scheme::BGV>
+    {
+      public:
+        /**
+         * @brief Constructs a new HELogicOperator object.
+         *
+         * @param context Encryption parameters.
+         * @param encoder Encoder for homomorphic operations.
+         */
+        HELogicOperator(HEContext<Scheme::BGV> context,
+                        HEEncoder<Scheme::BGV>& encoder);
+
+        /**
+         * @brief Performs logical NOT on ciphertext.
+         *
+         * @param input1 Input ciphertext.
+         * @param output Output ciphertext.
+         */
+        __host__ void NOT(const Ciphertext<Scheme::BGV>& input1,
+                          Ciphertext<Scheme::BGV>& output,
+                          const ExecutionOptions& options = ExecutionOptions());
+
+        /**
+         * @brief Performs in-place logical NOT on ciphertext.
+         *
+         * @param input1 Ciphertext updated with result.
+         */
+        __host__ void
+        NOT_inplace(Ciphertext<Scheme::BGV>& input1,
+                    const ExecutionOptions& options = ExecutionOptions())
+        {
+            NOT(input1, input1, options);
+        }
+
+        /**
+         * @brief Performs logical AND on two ciphertexts: a * b.
+         *
+         * @param input1 First input ciphertext.
+         * @param input2 Second input ciphertext.
+         * @param output Output ciphertext.
+         * @param relin_key Relinearization key.
+         */
+        __host__ void AND(const Ciphertext<Scheme::BGV>& input1,
+                          const Ciphertext<Scheme::BGV>& input2,
+                          Ciphertext<Scheme::BGV>& output,
+                          const Relinkey<Scheme::BGV>& relin_key,
+                          const ExecutionOptions& options = ExecutionOptions());
+
+        /**
+         * @brief Performs in-place logical AND on two ciphertexts.
+         *
+         * @param input1 Ciphertext updated with result.
+         * @param input2 Second input ciphertext.
+         * @param relin_key Relinearization key.
+         */
+        __host__ void
+        AND_inplace(Ciphertext<Scheme::BGV>& input1,
+                    const Ciphertext<Scheme::BGV>& input2,
+                    const Relinkey<Scheme::BGV>& relin_key,
+                    const ExecutionOptions& options = ExecutionOptions())
+        {
+            AND(input1, input2, input1, relin_key, options);
+        }
+
+        /**
+         * @brief Performs logical AND on a ciphertext and a plaintext.
+         *
+         * @param input1 Input ciphertext.
+         * @param input2 Input plaintext.
+         * @param output Output ciphertext.
+         */
+        __host__ void AND(const Ciphertext<Scheme::BGV>& input1,
+                          const Plaintext<Scheme::BGV>& input2,
+                          Ciphertext<Scheme::BGV>& output,
+                          const ExecutionOptions& options = ExecutionOptions());
+
+        /**
+         * @brief Performs in-place logical AND on a ciphertext and a
+         * plaintext.
+         *
+         * @param input1 Ciphertext updated with result.
+         * @param input2 Input plaintext.
+         */
+        __host__ void
+        AND_inplace(Ciphertext<Scheme::BGV>& input1,
+                    const Plaintext<Scheme::BGV>& input2,
+                    const ExecutionOptions& options = ExecutionOptions())
+        {
+            AND(input1, input2, input1, options);
+        }
+
+        /**
+         * @brief Performs logical OR on two ciphertexts: a + b - a * b.
+         *
+         * @param input1 First input ciphertext.
+         * @param input2 Second input ciphertext.
+         * @param output Output ciphertext.
+         * @param relin_key Relinearization key.
+         */
+        __host__ void OR(const Ciphertext<Scheme::BGV>& input1,
+                         const Ciphertext<Scheme::BGV>& input2,
+                         Ciphertext<Scheme::BGV>& output,
+                         const Relinkey<Scheme::BGV>& relin_key,
+                         const ExecutionOptions& options = ExecutionOptions());
+
+        /**
+         * @brief Performs in-place logical OR on two ciphertexts.
+         *
+         * @param input1 Ciphertext updated with result.
+         * @param input2 Second input ciphertext.
+         * @param relin_key Relinearization key.
+         */
+        __host__ void
+        OR_inplace(Ciphertext<Scheme::BGV>& input1,
+                   const Ciphertext<Scheme::BGV>& input2,
+                   const Relinkey<Scheme::BGV>& relin_key,
+                   const ExecutionOptions& options = ExecutionOptions())
+        {
+            OR(input1, input2, input1, relin_key, options);
+        }
+
+        /**
+         * @brief Performs logical OR on a ciphertext and a plaintext.
+         *
+         * @param input1 Input ciphertext.
+         * @param input2 Input plaintext.
+         * @param output Output ciphertext.
+         */
+        __host__ void OR(const Ciphertext<Scheme::BGV>& input1,
+                         const Plaintext<Scheme::BGV>& input2,
+                         Ciphertext<Scheme::BGV>& output,
+                         const ExecutionOptions& options = ExecutionOptions());
+
+        /**
+         * @brief Performs in-place logical OR on a ciphertext and a
+         * plaintext.
+         *
+         * @param input1 Ciphertext updated with result.
+         * @param input2 Input plaintext.
+         */
+        __host__ void
+        OR_inplace(Ciphertext<Scheme::BGV>& input1,
+                   const Plaintext<Scheme::BGV>& input2,
+                   const ExecutionOptions& options = ExecutionOptions())
+        {
+            OR(input1, input2, input1, options);
+        }
+
+        /**
+         * @brief Performs logical XOR on two ciphertexts: a + b - 2 * a * b.
+         *
+         * @param input1 First input ciphertext.
+         * @param input2 Second input ciphertext.
+         * @param output Output ciphertext.
+         * @param relin_key Relinearization key.
+         */
+        __host__ void XOR(const Ciphertext<Scheme::BGV>& input1,
+                          const Ciphertext<Scheme::BGV>& input2,
+                          Ciphertext<Scheme::BGV>& output,
+                          const Relinkey<Scheme::BGV>& relin_key,
+                          const ExecutionOptions& options = ExecutionOptions());
+
+        /**
+         * @brief Performs in-place logical XOR on two ciphertexts.
+         *
+         * @param input1 Ciphertext updated with result.
+         * @param input2 Second input ciphertext.
+         * @param relin_key Relinearization key.
+         */
+        __host__ void
+        XOR_inplace(Ciphertext<Scheme::BGV>& input1,
+                    const Ciphertext<Scheme::BGV>& input2,
+                    const Relinkey<Scheme::BGV>& relin_key,
+                    const ExecutionOptions& options = ExecutionOptions())
+        {
+            XOR(input1, input2, input1, relin_key, options);
+        }
+
+        /**
+         * @brief Performs logical XOR on a ciphertext and a plaintext.
+         *
+         * @param input1 Input ciphertext.
+         * @param input2 Input plaintext.
+         * @param output Output ciphertext.
+         */
+        __host__ void XOR(const Ciphertext<Scheme::BGV>& input1,
+                          const Plaintext<Scheme::BGV>& input2,
+                          Ciphertext<Scheme::BGV>& output,
+                          const ExecutionOptions& options = ExecutionOptions());
+
+        /**
+         * @brief Performs in-place logical XOR on a ciphertext and a
+         * plaintext.
+         *
+         * @param input1 Ciphertext updated with result.
+         * @param input2 Input plaintext.
+         */
+        __host__ void
+        XOR_inplace(Ciphertext<Scheme::BGV>& input1,
+                    const Plaintext<Scheme::BGV>& input2,
+                    const ExecutionOptions& options = ExecutionOptions())
+        {
+            XOR(input1, input2, input1, options);
+        }
+
+        /**
+         * @brief Performs logical NAND on two ciphertexts: 1 - a * b.
+         *
+         * @param input1 First input ciphertext.
+         * @param input2 Second input ciphertext.
+         * @param output Output ciphertext.
+         * @param relin_key Relinearization key.
+         */
+        __host__ void
+        NAND(const Ciphertext<Scheme::BGV>& input1,
+             const Ciphertext<Scheme::BGV>& input2,
+             Ciphertext<Scheme::BGV>& output,
+             const Relinkey<Scheme::BGV>& relin_key,
+             const ExecutionOptions& options = ExecutionOptions());
+
+        /**
+         * @brief Performs in-place logical NAND on two ciphertexts.
+         *
+         * @param input1 Ciphertext updated with result.
+         * @param input2 Second input ciphertext.
+         * @param relin_key Relinearization key.
+         */
+        __host__ void
+        NAND_inplace(Ciphertext<Scheme::BGV>& input1,
+                     const Ciphertext<Scheme::BGV>& input2,
+                     const Relinkey<Scheme::BGV>& relin_key,
+                     const ExecutionOptions& options = ExecutionOptions())
+        {
+            NAND(input1, input2, input1, relin_key, options);
+        }
+
+        /**
+         * @brief Performs logical NAND on a ciphertext and a plaintext.
+         *
+         * @param input1 Input ciphertext.
+         * @param input2 Input plaintext.
+         * @param output Output ciphertext.
+         */
+        __host__ void
+        NAND(const Ciphertext<Scheme::BGV>& input1,
+             const Plaintext<Scheme::BGV>& input2,
+             Ciphertext<Scheme::BGV>& output,
+             const ExecutionOptions& options = ExecutionOptions());
+
+        /**
+         * @brief Performs in-place logical NAND on a ciphertext and a
+         * plaintext.
+         *
+         * @param input1 Ciphertext updated with result.
+         * @param input2 Input plaintext.
+         */
+        __host__ void
+        NAND_inplace(Ciphertext<Scheme::BGV>& input1,
+                     const Plaintext<Scheme::BGV>& input2,
+                     const ExecutionOptions& options = ExecutionOptions())
+        {
+            NAND(input1, input2, input1, options);
+        }
+
+        /**
+         * @brief Performs logical NOR on two ciphertexts: 1 - (a + b - a * b).
+         *
+         * @param input1 First input ciphertext.
+         * @param input2 Second input ciphertext.
+         * @param output Output ciphertext.
+         * @param relin_key Relinearization key.
+         */
+        __host__ void NOR(const Ciphertext<Scheme::BGV>& input1,
+                          const Ciphertext<Scheme::BGV>& input2,
+                          Ciphertext<Scheme::BGV>& output,
+                          const Relinkey<Scheme::BGV>& relin_key,
+                          const ExecutionOptions& options = ExecutionOptions());
+
+        /**
+         * @brief Performs in-place logical NOR on two ciphertexts.
+         *
+         * @param input1 Ciphertext updated with result.
+         * @param input2 Second input ciphertext.
+         * @param relin_key Relinearization key.
+         */
+        __host__ void
+        NOR_inplace(Ciphertext<Scheme::BGV>& input1,
+                    const Ciphertext<Scheme::BGV>& input2,
+                    const Relinkey<Scheme::BGV>& relin_key,
+                    const ExecutionOptions& options = ExecutionOptions())
+        {
+            NOR(input1, input2, input1, relin_key, options);
+        }
+
+        /**
+         * @brief Performs logical NOR on a ciphertext and a plaintext.
+         *
+         * @param input1 Input ciphertext.
+         * @param input2 Input plaintext.
+         * @param output Output ciphertext.
+         */
+        __host__ void NOR(const Ciphertext<Scheme::BGV>& input1,
+                          const Plaintext<Scheme::BGV>& input2,
+                          Ciphertext<Scheme::BGV>& output,
+                          const ExecutionOptions& options = ExecutionOptions());
+
+        /**
+         * @brief Performs in-place logical NOR on a ciphertext and a
+         * plaintext.
+         *
+         * @param input1 Ciphertext updated with result.
+         * @param input2 Input plaintext.
+         */
+        __host__ void
+        NOR_inplace(Ciphertext<Scheme::BGV>& input1,
+                    const Plaintext<Scheme::BGV>& input2,
+                    const ExecutionOptions& options = ExecutionOptions())
+        {
+            NOR(input1, input2, input1, options);
+        }
+
+        /**
+         * @brief Performs logical XNOR on two ciphertexts: 1 - (a + b - 2 * a *
+         * b).
+         *
+         * @param input1 First input ciphertext.
+         * @param input2 Second input ciphertext.
+         * @param output Output ciphertext.
+         * @param relin_key Relinearization key.
+         */
+        __host__ void
+        XNOR(const Ciphertext<Scheme::BGV>& input1,
+             const Ciphertext<Scheme::BGV>& input2,
+             Ciphertext<Scheme::BGV>& output,
+             const Relinkey<Scheme::BGV>& relin_key,
+             const ExecutionOptions& options = ExecutionOptions());
+
+        /**
+         * @brief Performs in-place logical XNOR on two ciphertexts.
+         *
+         * @param input1 Ciphertext updated with result.
+         * @param input2 Second input ciphertext.
+         * @param relin_key Relinearization key.
+         */
+        __host__ void
+        XNOR_inplace(Ciphertext<Scheme::BGV>& input1,
+                     const Ciphertext<Scheme::BGV>& input2,
+                     const Relinkey<Scheme::BGV>& relin_key,
+                     const ExecutionOptions& options = ExecutionOptions())
+        {
+            XNOR(input1, input2, input1, relin_key, options);
+        }
+
+        /**
+         * @brief Performs logical XNOR on a ciphertext and a plaintext.
+         *
+         * @param input1 Input ciphertext.
+         * @param input2 Input plaintext.
+         * @param output Output ciphertext.
+         */
+        __host__ void
+        XNOR(const Ciphertext<Scheme::BGV>& input1,
+             const Plaintext<Scheme::BGV>& input2,
+             Ciphertext<Scheme::BGV>& output,
+             const ExecutionOptions& options = ExecutionOptions());
+
+        /**
+         * @brief Performs in-place logical XNOR on a ciphertext and a
+         * plaintext.
+         *
+         * @param input1 Ciphertext updated with result.
+         * @param input2 Input plaintext.
+         */
+        __host__ void
+        XNOR_inplace(Ciphertext<Scheme::BGV>& input1,
+                     const Plaintext<Scheme::BGV>& input2,
+                     const ExecutionOptions& options = ExecutionOptions())
+        {
+            XNOR(input1, input2, input1, options);
+        }
+
+      private:
+        // The gate of two ciphertexts or of a ciphertext and a plaintext
+        // from the product and the sum of its inputs.
+        enum class gate
+        {
+            and_gate,
+            or_gate,
+            xor_gate,
+            nand_gate,
+            nor_gate,
+            xnor_gate
+        };
+
+        __host__ void apply_gate(gate type,
+                                 const Ciphertext<Scheme::BGV>& input1,
+                                 const Ciphertext<Scheme::BGV>* input2,
+                                 const Plaintext<Scheme::BGV>* plain,
+                                 Ciphertext<Scheme::BGV>& output,
+                                 const Relinkey<Scheme::BGV>* relin_key,
+                                 const ExecutionOptions& options);
+
+        // The plaintext with 1 in every slot, in the NTT domain.
+        Plaintext<Scheme::BGV> one_;
     };
 
 } // namespace heongpu

@@ -166,3 +166,55 @@ TEST(BGVModSwitch, Serialization_Keeps_Depth_And_Correction_Factor)
     encoder.decode(result, decryptor.decrypt(loaded));
     EXPECT_EQ(result, message);
 }
+
+TEST(BGVModSwitch, Switch_To_A_Correction_Factor)
+{
+    auto context = heongpu::GenHEContext<S>(heongpu::sec_level_type::none);
+    context->set_poly_modulus_degree(8192);
+    context->set_coeff_modulus_bit_sizes({50, 45, 45, 45}, {51});
+    context->set_plain_modulus(t);
+    context->generate();
+
+    heongpu::HEKeyGenerator<S> keygen(context);
+    auto secret_key = keygen.secret_key();
+    auto public_key = keygen.public_key(secret_key);
+    heongpu::HEEncoder<S> encoder(context);
+    heongpu::HEEncryptor<S> encryptor(context, public_key);
+    heongpu::HEDecryptor<S> decryptor(context, secret_key);
+    heongpu::HEArithmeticOperator<S> operators(context, encoder);
+
+    std::vector<uint64_t> message(8192);
+    for (int i = 0; i < 8192; i++)
+    {
+        message[i] = (uint64_t(i) * 104729) % t;
+    }
+    heongpu::Plaintext<S> plaintext(context);
+    encoder.encode(plaintext, message);
+    auto ciphertext = encryptor.encrypt(plaintext);
+
+    // The correction factor mod_switch gives, and a given one, which costs
+    // no noise budget against it.
+    heongpu::Ciphertext<S> plain_switch(context);
+    operators.mod_switch_to(ciphertext, plain_switch, 2);
+    heongpu::Ciphertext<S> to_factor(context);
+    operators.mod_switch_to(ciphertext, to_factor, 2, 12345);
+    EXPECT_EQ(plain_switch.depth(), 2);
+    EXPECT_EQ(to_factor.depth(), 2);
+    EXPECT_EQ(to_factor.correction_factor(), 12345u);
+    EXPECT_GE(decryptor.remainder_noise_budget(to_factor),
+              decryptor.remainder_noise_budget(plain_switch) - 1);
+
+    std::vector<uint64_t> result;
+    encoder.decode(result, decryptor.decrypt(to_factor));
+    EXPECT_EQ(result, message);
+
+    // Added to a ciphertext of that correction factor without balancing.
+    auto sum = operators.add(to_factor, to_factor);
+    EXPECT_EQ(sum.correction_factor(), 12345u);
+
+    heongpu::Ciphertext<S> invalid(context);
+    EXPECT_THROW(operators.mod_switch_to(to_factor, invalid, 1),
+                 heongpu::LevelMismatchError);
+    EXPECT_THROW(operators.mod_switch_to(to_factor, invalid, 2, 7),
+                 heongpu::LevelMismatchError);
+}

@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-// The rotation is rotate for CKKS and rotate_rows for BFV.
+// The rotation is rotate for CKKS and rotate_rows for BFV and BGV.
 template <heongpu::Scheme S>
 static void rotate(heongpu::HEArithmeticOperator<S>& operators,
                    heongpu::Ciphertext<S>& input,
@@ -133,7 +133,8 @@ namespace
     template <heongpu::Scheme V>
     using SchemeValue = std::integral_constant<heongpu::Scheme, V>;
     using Schemes = ::testing::Types<SchemeValue<heongpu::Scheme::CKKS>,
-                                     SchemeValue<heongpu::Scheme::BFV>>;
+                                     SchemeValue<heongpu::Scheme::BFV>,
+                                     SchemeValue<heongpu::Scheme::BGV>>;
 } // namespace
 
 TYPED_TEST_SUITE(SerializationContext, Schemes);

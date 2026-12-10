@@ -112,3 +112,22 @@ TEST(Storage, BFV_Store_In_Device_Keeps_The_Data)
     expect_kept(plain, plain.size());
     expect_kept(public_key, 2 * n * context->get_key_modulus().size());
 }
+
+TEST(Storage, BGV_Store_In_Device_Keeps_The_Data)
+{
+    constexpr auto S = heongpu::Scheme::BGV;
+    heongpu::HEParams<S> params;
+    params.multiplicative_depth = 2;
+    params.plain_modulus_bit_size = 20;
+    auto context = params.make_context();
+    context->generate();
+    heongpu::HEKeyGenerator<S> keygen(context);
+    auto secret_key = keygen.secret_key();
+    auto public_key = keygen.public_key(secret_key);
+    heongpu::HEEncoder<S> encoder(context);
+    const std::size_t n = context->get_poly_modulus_degree();
+
+    auto plain = encoder.encode(std::vector<uint64_t>(n, 3));
+    expect_kept(plain, plain.size());
+    expect_kept(public_key, 2 * n * context->get_key_modulus().size());
+}

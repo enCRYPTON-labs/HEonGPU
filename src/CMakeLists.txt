@@ -217,9 +217,11 @@ set(HEONGPU_HOST_BGV_SOURCES
     lib/host/bgv/evaluationkey.cu
     lib/host/bgv/keygenerator.cu
     lib/host/bgv/operator.cu
+    lib/host/bgv/parameters.cu
     lib/host/bgv/plaintext.cu
     lib/host/bgv/publickey.cu
     lib/host/bgv/secretkey.cu
+    lib/host/bgv/session.cu
 )
 
 add_library(heongpu_host_bgv OBJECT ${HEONGPU_HOST_BGV_SOURCES})
