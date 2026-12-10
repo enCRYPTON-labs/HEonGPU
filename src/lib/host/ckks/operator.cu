@@ -2147,46 +2147,6 @@ namespace heongpu
     ////////////////////////////////////////////////////////////////
     ////////////////////////////////////////////////////////////////
 
-    __host__ Plaintext<Scheme::CKKS>
-    HEOperator<Scheme::CKKS>::operator_plaintext(cudaStream_t stream)
-    {
-        Plaintext<Scheme::CKKS> plain;
-
-        plain.scheme_ = context_->scheme_;
-        plain.context_id_ = context_->context_id_;
-        plain.plain_size_ = context_->n * context_->Q_size; // context_->n
-        plain.depth_ = 0;
-        plain.scale_ = 0;
-        plain.in_ntt_domain_ = true;
-        plain.encoding_ = encoding::slot;
-
-        plain.device_locations_ =
-            DeviceVector<Data64>(plain.plain_size_, stream);
-
-        return plain;
-    }
-
-    __host__ Plaintext<Scheme::CKKS>
-    HEOperator<Scheme::CKKS>::operator_from_plaintext(
-        Plaintext<Scheme::CKKS>& input, cudaStream_t stream)
-    {
-        Plaintext<Scheme::CKKS> plain;
-
-        plain.scheme_ = input.scheme_;
-        plain.context_id_ = input.context_id_;
-        plain.plain_size_ = input.plain_size_;
-        plain.depth_ = input.depth_;
-        plain.scale_ = input.scale_;
-        plain.in_ntt_domain_ = input.in_ntt_domain_;
-        plain.encoding_ = input.encoding_;
-
-        plain.storage_type_ = storage_type::device;
-        plain.device_locations_ =
-            DeviceVector<Data64>(plain.plain_size_, stream);
-
-        return plain;
-    }
-
     __host__ Ciphertext<Scheme::CKKS>
     HEOperator<Scheme::CKKS>::operator_ciphertext(double scale,
                                                   cudaStream_t stream)
@@ -2399,19 +2359,6 @@ namespace heongpu
         double input, Data64* output, const double scale, cudaStream_t stream)
     {
         double value = input * scale;
-
-        encode_kernel_double_ckks_conversion<<<dim3((context_->n >> 8), 1, 1),
-                                               256, 0, stream>>>(
-            output, value, context_->modulus_->data(), context_->Q_size,
-            two_pow_64_, context_->n_power);
-        HEONGPU_CUDA_CHECK(cudaGetLastError());
-    }
-
-    __host__ void HEOperator<Scheme::CKKS>::quick_ckks_encoder_constant_integer(
-        std::int64_t input, Data64* output, const double scale,
-        cudaStream_t stream)
-    {
-        double value = static_cast<double>(input) * scale;
 
         encode_kernel_double_ckks_conversion<<<dim3((context_->n >> 8), 1, 1),
                                                256, 0, stream>>>(

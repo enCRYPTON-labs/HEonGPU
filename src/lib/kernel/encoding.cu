@@ -76,33 +76,6 @@ namespace heongpu
         }
     }
 
-    __global__ void encode_kernel_int_ckks_conversion(Data64* plaintext,
-                                                      std::int64_t message,
-                                                      Modulus64* modulus,
-                                                      int n_power)
-    {
-        int idx = blockIdx.x * blockDim.x + threadIdx.x; // ring_size
-        int block_y = blockIdx.y;
-        int location = idx + (block_y << n_power);
-
-        Modulus64 mod = modulus[block_y];
-        std::int64_t message_r = message;
-
-        if (message < 0)
-        {
-            message_r = message_r + mod.value;
-            Data64 message_d = static_cast<Data64>(message_r);
-            message_d = OPERATOR_GPU_64::reduce_forced(message_d, mod);
-            plaintext[location] = message_d;
-        }
-        else
-        {
-            Data64 message_d = static_cast<Data64>(message_r);
-            message_d = OPERATOR_GPU_64::reduce_forced(message_d, mod);
-            plaintext[location] = message_d;
-        }
-    }
-
     __global__ void encode_kernel_coeff_ckks_conversion(
         Data64* plaintext, double* message, Modulus64* modulus,
         int coeff_modulus_count, double two_pow_64, double scale, int n_power)

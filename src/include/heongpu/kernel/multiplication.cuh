@@ -127,9 +127,5 @@ namespace heongpu
         Data64* in1, Data64* real_rns, Data64* imag_rns, Data64* out,
         Data64* ntt_table, Modulus64* modulus, int n_power);
 
-    __global__ void cipher_mult_by_gaussian_integer_and_add_kernel(
-        Data64* in1, Data64* real_rns, Data64* imag_rns, Data64* accumulator,
-        Data64* ntt_table, Modulus64* modulus, int n_power);
-
 } // namespace heongpu
 #endif // HEONGPU_MULTIPLICATION_H

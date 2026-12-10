@@ -166,27 +166,6 @@ namespace heongpu
         }
     }
 
-    __global__ void E_diagonal_inverse_matrix_mult_single_kernel(
-        Complex64* input, Complex64* output, bool last, int n_power)
-    {
-        int idx = blockIdx.x * blockDim.x + threadIdx.x;
-
-        if (last)
-        {
-            for (int i = 0; i < 2; i++)
-            {
-                output[idx + (i << n_power)] = input[idx + (i << n_power)];
-            }
-        }
-        else
-        {
-            for (int i = 0; i < 3; i++)
-            {
-                output[idx + (i << n_power)] = input[idx + (i << n_power)];
-            }
-        }
-    }
-
     __global__ void E_diagonal_matrix_mult_kernel(
         Complex64* input, Complex64* output, Complex64* temp, int* diag_index,
         int* input_index, int* output_index, int iteration_count,

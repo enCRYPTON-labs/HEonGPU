@@ -287,46 +287,4 @@ namespace heongpu
         out[location_ct] = ct;
     }
 
-    __global__ void cipher_mult_by_gaussian_integer_and_add_kernel(
-        Data64* in1, Data64* real_rns, Data64* imag_rns, Data64* accumulator,
-        Data64* ntt_table, Modulus64* modulus, int n_power)
-    {
-        int idx = blockIdx.x * blockDim.x + threadIdx.x; // ring size
-        int block_y = blockIdx.y; // rns count
-        int block_z = blockIdx.z; // cipher count (for ct0, ct1, etc.)
-
-        int location_ct =
-            idx + (block_y << n_power) + ((gridDim.y * block_z) << n_power);
-        int location_psi = 1 + (block_y << n_power);
-
-        Data64 ct = in1[location_ct];
-        Data64 acc = accumulator[location_ct];
-        Data64 psi = ntt_table[location_psi];
-
-        Data64 c_real = real_rns[block_y];
-        Data64 c_imag = imag_rns[block_y];
-
-        Data64 const_imag =
-            OPERATOR_GPU_64::mult(c_imag, psi, modulus[block_y]);
-
-        Data64 mult_result;
-        if (idx < (1 << (n_power - 1)))
-        {
-            Data64 scaled_const =
-                OPERATOR_GPU_64::add(c_real, const_imag, modulus[block_y]);
-            mult_result =
-                OPERATOR_GPU_64::mult(ct, scaled_const, modulus[block_y]);
-        }
-        else
-        {
-            Data64 scaled_const =
-                OPERATOR_GPU_64::sub(c_real, const_imag, modulus[block_y]);
-            mult_result =
-                OPERATOR_GPU_64::mult(ct, scaled_const, modulus[block_y]);
-        }
-
-        accumulator[location_ct] =
-            OPERATOR_GPU_64::add(acc, mult_result, modulus[block_y]);
-    }
-
 } // namespace heongpu

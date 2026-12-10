@@ -45,9 +45,6 @@ namespace heongpu
     __global__ void E_diagonal_inverse_generate_kernel(Complex64* output,
                                                        int n_power);
 
-    __global__ void E_diagonal_inverse_matrix_mult_single_kernel(
-        Complex64* input, Complex64* output, bool last, int n_power);
-
     __global__ void E_diagonal_matrix_mult_kernel(
         Complex64* input, Complex64* output, Complex64* temp, int* diag_index,
         int* input_index, int* output_index, int iteration_count,
