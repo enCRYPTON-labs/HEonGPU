@@ -104,7 +104,7 @@ The Logic Operations supported:
     <th>Remaining Level</th>
     <th>Total Time</th>
     <th>Amortized Time</th>
-    <th>Precision (bits)</th>
+    <th>Precision (bits)<br>mean / worst</th>
   </tr>
   <tr>
     <td rowspan="1"><b>Regular Bootstrapping</b></td>
@@ -113,7 +113,7 @@ The Logic Operations supported:
     <td>9 Level</td>
     <td>68.79 ms</td>
     <td>2.10 µs</td>
-    <td>17.21</td>
+    <td>17.21 / 15.94</td>
   </tr>
   <tr>
     <td rowspan="3"><b>Slim Bootstrapping</b></td>
@@ -122,7 +122,7 @@ The Logic Operations supported:
     <td>0 Level</td>
     <td>26.03 ms</td>
     <td>0.79 µs</td>
-    <td>24.20</td>
+    <td>24.20 / 22.13</td>
   </tr>
   <tr>
     <td>2<sup>16</sup></td>
@@ -130,7 +130,7 @@ The Logic Operations supported:
     <td>9 Level</td>
     <td>45.01 ms</td>
     <td>1.37 µs</td>
-    <td>24.20</td>
+    <td>24.20 / 22.24</td>
   </tr>
   <tr>
     <td>2<sup>16</sup></td>
@@ -138,7 +138,7 @@ The Logic Operations supported:
     <td>15 Level</td>
     <td>60.47 ms</td>
     <td>1.85 µs</td>
-    <td>24.19</td>
+    <td>24.19 / 22.04</td>
   </tr>
   <tr>
     <td rowspan="2"><b>Bit Bootstrapping</b></td>
@@ -147,7 +147,7 @@ The Logic Operations supported:
     <td>0 Level</td>
     <td>31.06 ms</td>
     <td>0.95 µs</td>
-    <td>30.34</td>
+    <td>30.34 / 27.38</td>
   </tr>
   <tr>
     <td>2<sup>16</sup></td>
@@ -155,7 +155,7 @@ The Logic Operations supported:
     <td>8 Level</td>
     <td>50.57 ms</td>
     <td>1.54 µs</td>
-    <td>30.34</td>
+    <td>30.34 / 27.37</td>
   </tr>
   <tr>
     <td rowspan="2"><b>Gate Bootstrapping*</b></td>
@@ -164,7 +164,7 @@ The Logic Operations supported:
     <td>0 Level</td>
     <td>39.01 ms</td>
     <td>1.19 µs</td>
-    <td>30.21</td>
+    <td>30.21 / 19.73</td>
   </tr>
   <tr>
     <td>2<sup>16</sup></td>
@@ -172,7 +172,7 @@ The Logic Operations supported:
     <td>7 Level</td>
     <td>59.19 ms</td>
     <td>1.81 µs</td>
-    <td>30.21</td>
+    <td>30.21 / 19.73</td>
   </tr>
 </table>
 </div>
@@ -263,7 +263,7 @@ The Logic Operations supported:
 </table>
 </div>
 
-Dense secret key (h=192) with a temporary sparse secret key (h=32), median of 5 runs. Remaining Level is the number of levels left before the next bootstrapping.
+Dense secret key (h=192) with a temporary sparse secret key (h=32), median of 5 runs. Remaining Level is the number of levels left before the next bootstrapping. On the RTX 4090, the precision is log2 of 1 / the L2 error, of the mean error and of the worst slot.
 
 *: Timing is for all gates; precision is measured using the AND example.
 
