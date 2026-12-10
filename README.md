@@ -111,68 +111,68 @@ The Logic Operations supported:
     <td>2<sup>16</sup></td>
     <td>2<sup>15</sup></td>
     <td>9 Level</td>
-    <td>109.28 ms</td>
-    <td>3.33 µs</td>
-    <td>17.95</td>
+    <td>68.79 ms</td>
+    <td>2.10 µs</td>
+    <td>17.21</td>
   </tr>
   <tr>
     <td rowspan="3"><b>Slim Bootstrapping</b></td>
     <td>2<sup>16</sup></td>
     <td>2<sup>15</sup></td>
     <td>0 Level</td>
-    <td>38.55 ms</td>
-    <td>1.18 µs</td>
-    <td>20.47</td>
+    <td>26.03 ms</td>
+    <td>0.79 µs</td>
+    <td>24.20</td>
   </tr>
   <tr>
     <td>2<sup>16</sup></td>
     <td>2<sup>15</sup></td>
     <td>9 Level</td>
-    <td>70.59 ms</td>
-    <td>2.15 µs</td>
-    <td>20.47</td>
+    <td>45.01 ms</td>
+    <td>1.37 µs</td>
+    <td>24.20</td>
   </tr>
   <tr>
     <td>2<sup>16</sup></td>
     <td>2<sup>15</sup></td>
     <td>15 Level</td>
-    <td>94.58 ms</td>
-    <td>2.89 µs</td>
-    <td>20.47</td>
+    <td>60.47 ms</td>
+    <td>1.85 µs</td>
+    <td>24.19</td>
   </tr>
   <tr>
     <td rowspan="2"><b>Bit Bootstrapping</b></td>
     <td>2<sup>16</sup></td>
     <td>2<sup>15</sup></td>
     <td>0 Level</td>
-    <td>50.72 ms</td>
-    <td>1.55 µs</td>
-    <td>27.40</td>
+    <td>31.06 ms</td>
+    <td>0.95 µs</td>
+    <td>30.34</td>
   </tr>
   <tr>
     <td>2<sup>16</sup></td>
     <td>2<sup>15</sup></td>
     <td>8 Level</td>
-    <td>82.43 ms</td>
-    <td>2.52 µs</td>
-    <td>27.40</td>
+    <td>50.57 ms</td>
+    <td>1.54 µs</td>
+    <td>30.34</td>
   </tr>
   <tr>
     <td rowspan="2"><b>Gate Bootstrapping*</b></td>
     <td>2<sup>16</sup></td>
     <td>2<sup>15</sup></td>
     <td>0 Level</td>
-    <td>62.90 ms</td>
-    <td>1.92 µs</td>
-    <td>27.66</td>
+    <td>39.01 ms</td>
+    <td>1.19 µs</td>
+    <td>30.21</td>
   </tr>
   <tr>
     <td>2<sup>16</sup></td>
     <td>2<sup>15</sup></td>
     <td>7 Level</td>
-    <td>99.45 ms</td>
-    <td>3.04 µs</td>
-    <td>27.67</td>
+    <td>59.19 ms</td>
+    <td>1.81 µs</td>
+    <td>30.21</td>
   </tr>
 </table>
 </div>
@@ -270,7 +270,7 @@ Dense secret key (h=192) with a temporary sparse secret key (h=32), median of 5 
 ### 🚨 **New Feature: [CKKS Regular Bootstrapping](example/bootstrapping/README.md)**
 
 HEonGPU now includes support for `CKKS Regular` Bootstrapping, enabling efficient evaluation of deep computational circuits with high precision and security. On an NVIDIA RTX 4090, it performs `CKKS` Regular Bootstrapping for 
-N=65536 in about 110 ms.
+N=65536 in about 69 ms.
 
 ### 🚨 **New Feature: [Multiparty Computation (MPC) Support](example/mpc/README.md)**
 
