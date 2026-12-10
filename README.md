@@ -190,80 +190,80 @@ The Logic Operations supported:
     <th>Remaining Level</th>
     <th>Total Time</th>
     <th>Amortized Time</th>
-    <th>Precision (bits)</th>
+    <th>Precision (bits)<br>mean / worst</th>
   </tr>
   <tr>
     <td rowspan="1"><b>Regular Bootstrapping</b></td>
     <td>2<sup>16</sup></td>
     <td>2<sup>15</sup></td>
     <td>9 Level</td>
-    <td>63.51 ms</td>
-    <td>1.94 µs</td>
-    <td>17.94</td>
+    <td>39.16 ms</td>
+    <td>1.20 µs</td>
+    <td>17.20 / 15.62</td>
   </tr>
   <tr>
     <td rowspan="3"><b>Slim Bootstrapping</b></td>
     <td>2<sup>16</sup></td>
     <td>2<sup>15</sup></td>
     <td>0 Level</td>
-    <td>23.92 ms</td>
-    <td>0.73 µs</td>
-    <td>20.47</td>
+    <td>15.30 ms</td>
+    <td>0.47 µs</td>
+    <td>24.20 / 22.29</td>
   </tr>
   <tr>
     <td>2<sup>16</sup></td>
     <td>2<sup>15</sup></td>
     <td>9 Level</td>
-    <td>40.03 ms</td>
-    <td>1.22 µs</td>
-    <td>20.48</td>
+    <td>25.22 ms</td>
+    <td>0.77 µs</td>
+    <td>24.20 / 22.24</td>
   </tr>
   <tr>
     <td>2<sup>16</sup></td>
     <td>2<sup>15</sup></td>
     <td>15 Level</td>
-    <td>56.45 ms</td>
-    <td>1.72 µs</td>
-    <td>20.58</td>
+    <td>33.31 ms</td>
+    <td>1.02 µs</td>
+    <td>24.20 / 22.23</td>
   </tr>
   <tr>
     <td rowspan="2"><b>Bit Bootstrapping</b></td>
     <td>2<sup>16</sup></td>
     <td>2<sup>15</sup></td>
     <td>0 Level</td>
-    <td>35.70 ms</td>
-    <td>1.09 µs</td>
-    <td>27.40</td>
+    <td>18.81 ms</td>
+    <td>0.57 µs</td>
+    <td>30.34 / 27.38</td>
   </tr>
   <tr>
     <td>2<sup>16</sup></td>
     <td>2<sup>15</sup></td>
     <td>8 Level</td>
-    <td>52.13 ms</td>
-    <td>1.59 µs</td>
-    <td>27.40</td>
+    <td>28.91 ms</td>
+    <td>0.88 µs</td>
+    <td>30.34 / 27.39</td>
   </tr>
   <tr>
     <td rowspan="2"><b>Gate Bootstrapping*</b></td>
     <td>2<sup>16</sup></td>
     <td>2<sup>15</sup></td>
     <td>0 Level</td>
-    <td>40.35 ms</td>
-    <td>1.23 µs</td>
-    <td>27.67</td>
+    <td>23.72 ms</td>
+    <td>0.72 µs</td>
+    <td>30.21 / 19.73</td>
   </tr>
   <tr>
     <td>2<sup>16</sup></td>
     <td>2<sup>15</sup></td>
     <td>7 Level</td>
-    <td>59.50 ms</td>
-    <td>1.82 µs</td>
-    <td>27.67</td>
+    <td>34.59 ms</td>
+    <td>1.06 µs</td>
+    <td>30.21 / 19.72</td>
   </tr>
 </table>
 </div>
 
-Dense secret key (h=192) with a temporary sparse secret key (h=32), median of 5 runs. Remaining Level is the number of levels left before the next bootstrapping. On the RTX 4090, the precision is log2 of 1 / the L2 error, of the mean error and of the worst slot.
+Dense secret key (h=192) with a temporary sparse secret key (h=32), median of 5 runs. Remaining Level is the number of levels left before the next bootstrapping. The precision is log2 of 1 / the L2 error, of the mean error and of the worst slot.
 
 *: Timing is for all gates; precision is measured using the AND example.
 
