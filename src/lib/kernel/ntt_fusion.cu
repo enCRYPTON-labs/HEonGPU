@@ -60,75 +60,141 @@ namespace heongpu
         overflow[(size_t(digit) << n_power) + idx] = static_cast<Data64>(r);
     }
 
+    // Most primes of a digit whose partial products decompose_ntt_first_kernel
+    // keeps in registers; further ones are read again for each limb.
+    constexpr int kMaxCachedDigitPrimes = 8;
+
     // ModUp of c1 (coefficient form, count limbs) to the extended basis and
-    // the first NTT stage of each digit limb (block z = j * extended + r for
-    // limb r of digit j). OnePrime: every digit is one prime, lifted to its
-    // centered representative. Otherwise c1 holds the partial products and
-    // overflow the estimates of decompose_partials_kernel, and limb r is
-    // sum_i partial_i * matrix_ri - overflow * prod_r, with products by the
-    // Shoup constants of matrix and prod.
-    template <int LogN, bool OnePrime>
-    __global__ void decompose_ntt_first_kernel(
-        const Data64* c1, const Data64* overflow, Data64* digits,
-        const Data64* ntt_table, Modulus64* modulus,
-        const Data64* base_change_matrix, const Data64* matrix_shoup,
-        const Data64* prod, const Data64* prod_shoup, const int* I_j_,
-        const int* I_location_, int count, int extended, int depth)
+    // the first NTT stage of each digit limb. OnePrime: every digit is one
+    // prime, lifted to its centered representative (block z = j * extended
+    // + r for limb r of digit j). Otherwise c1 holds the partial products
+    // and overflow the estimates of decompose_partials_kernel, limb r is
+    // sum_i partial_i * matrix_ri - overflow * prod_r with products by the
+    // Shoup constants of matrix and prod, and block z handles limbs
+    // g * group to g * group + group - 1 of digit j (z = j * groups + g) with
+    // the first Cached partial products of each coefficient read once.
+    template <int LogN, bool OnePrime, int Cached>
+    __global__ void __launch_bounds__(256, OnePrime ? 1 : (Cached <= 5 ? 5 : 4))
+        decompose_ntt_first_kernel(const Data64* c1, const Data64* overflow,
+                                   Data64* digits, const Data64* ntt_table,
+                                   Modulus64* modulus,
+                                   const Data64* base_change_matrix,
+                                   const Data64* matrix_shoup,
+                                   const Data64* prod, const Data64* prod_shoup,
+                                   const int* I_j_, const int* I_location_,
+                                   int count, int extended, int depth,
+                                   int group)
     {
         using NTT = FusedNTT<LogN>;
         using Stage = typename NTT::ForwardFirst;
+        constexpr int entry_count = gpuntt::ThreadEntries::count;
         Data64* shared_memory = Stage::shared_memory();
-
-        const int digit = blockIdx.z / extended;
-        const int r = blockIdx.z % extended;
-        const int prime = extended_prime(r, count, depth);
-        const Modulus64 q = modulus[prime];
-
         const gpuntt::ThreadEntries entries = Stage().entries();
-#pragma unroll
-        for (int e = 0; e < gpuntt::ThreadEntries::count; e++)
+
+        if constexpr (OnePrime)
         {
-            const int j = NTT::coefficient(entries, e);
-            Data64 result;
-            if constexpr (OnePrime)
+            const int digit = blockIdx.z / extended;
+            const int prime =
+                extended_prime(blockIdx.z % extended, count, depth);
+            const Modulus64 q = modulus[prime];
+#pragma unroll
+            for (int e = 0; e < entry_count; e++)
             {
+                const int j = NTT::coefficient(entries, e);
                 const Data64 value = c1[(size_t(digit) << LogN) + j];
                 const Data64 p = modulus[digit].value;
                 // The centered representative is value - p when
                 // value > p / 2; its residues are those of -(p - value).
                 const bool negative = value > (p >> 1);
                 const Data64 magnitude = negative ? (p - value) : value;
-                result = OPERATOR_GPU_64::reduce_forced(magnitude, q);
+                Data64 result = OPERATOR_GPU_64::reduce_forced(magnitude, q);
                 if (negative && result != 0)
                 {
                     result = q.value - result;
                 }
+                shared_memory[entries.position[e]] = result;
             }
-            else
-            {
-                const int I_j = I_j_[digit];
-                const int I_location = I_location_[digit];
-                const int row = (r * I_j) + (I_location * extended);
-                Data64 sum = 0;
-                for (int i = 0; i < I_j; i++)
-                {
-                    const Data64 term =
-                        shoup_mult(c1[(size_t(I_location + i) << LogN) + j],
-                                   base_change_matrix[row + i],
-                                   matrix_shoup[row + i], q.value);
-                    sum = OPERATOR_GPU_64::add(sum, term, q);
-                }
-                const int column = r + (digit * extended);
-                const Data64 r_mul =
-                    shoup_mult(overflow[(size_t(digit) << LogN) + j],
-                               prod[column], prod_shoup[column], q.value);
-                result = OPERATOR_GPU_64::sub(sum, r_mul, q);
-            }
-            shared_memory[entries.position[e]] = result;
+            Stage().execute(shared_memory, ntt_table + (size_t(prime) << LogN),
+                            q);
+            Stage().store(shared_memory, digits);
         }
+        else
+        {
+            const int groups = (extended + group - 1) / group;
+            const int digit = blockIdx.z / groups;
+            const int first = (blockIdx.z % groups) * group;
+            const int last = min(first + group, extended);
+            const int I_j = I_j_[digit];
+            const int I_location = I_location_[digit];
 
-        Stage().execute(shared_memory, ntt_table + (size_t(prime) << LogN), q);
-        Stage().store(shared_memory, digits);
+            // The partial products and the overflow estimate of the digit at
+            // the thread's coefficients.
+            Data64 partials[entry_count][Cached];
+            Data64 overflows[entry_count];
+#pragma unroll
+            for (int e = 0; e < entry_count; e++)
+            {
+                const int j = NTT::coefficient(entries, e);
+#pragma unroll
+                for (int i = 0; i < Cached; i++)
+                {
+                    if (i < I_j)
+                    {
+                        partials[e][i] =
+                            c1[(size_t(I_location + i) << LogN) + j];
+                    }
+                }
+                overflows[e] = overflow[(size_t(digit) << LogN) + j];
+            }
+
+            for (int r = first; r < last; r++)
+            {
+                const int prime = extended_prime(r, count, depth);
+                const Modulus64 q = modulus[prime];
+                const int row = (r * I_j) + (I_location * extended);
+                const int column = r + (digit * extended);
+#pragma unroll
+                for (int e = 0; e < entry_count; e++)
+                {
+                    Data64 sum = 0;
+#pragma unroll
+                    for (int i = 0; i < Cached; i++)
+                    {
+                        if (i < I_j)
+                        {
+                            sum = OPERATOR_GPU_64::add(
+                                sum,
+                                shoup_mult(partials[e][i],
+                                           base_change_matrix[row + i],
+                                           matrix_shoup[row + i], q.value),
+                                q);
+                        }
+                    }
+                    for (int i = Cached; i < I_j; i++)
+                    {
+                        const int j = NTT::coefficient(entries, e);
+                        sum = OPERATOR_GPU_64::add(
+                            sum,
+                            shoup_mult(c1[(size_t(I_location + i) << LogN) + j],
+                                       base_change_matrix[row + i],
+                                       matrix_shoup[row + i], q.value),
+                            q);
+                    }
+                    const Data64 r_mul =
+                        shoup_mult(overflows[e], prod[column],
+                                   prod_shoup[column], q.value);
+                    shared_memory[entries.position[e]] =
+                        OPERATOR_GPU_64::sub(sum, r_mul, q);
+                }
+
+                Stage().execute(shared_memory,
+                                ntt_table + (size_t(prime) << LogN), q);
+                NTT::template store<Stage>(
+                    shared_memory,
+                    digits + ((size_t(digit) * extended + r) << LogN));
+                __syncthreads();
+            }
+        }
     }
 
     // Last NTT stage of the digit limbs (block z = j * extended + r).
@@ -2348,6 +2414,48 @@ namespace heongpu
             });
     }
 
+    // Digit limbs per block of decompose_ntt_first_kernel with partial
+    // products: at least two, and as many as keep enough blocks for the
+    // device.
+    template <typename Stage> int decompose_group(int batch, int extended)
+    {
+        const dim3 grid = Stage::grid(1);
+        const long blocks = long(grid.x) * grid.y * batch;
+        const long target = long(multiprocessor_count()) * 32;
+        return int(std::max(std::min(2L, long(extended)),
+                            std::min<long>(extended, blocks / target)));
+    }
+
+    // Calls f(std::integral_constant<int, C>()) for C = primes clamped to
+    // 2 to kMaxCachedDigitPrimes.
+    template <typename F> void dispatch_cached_primes(int primes, F&& f)
+    {
+        switch (std::max(2, std::min(primes, kMaxCachedDigitPrimes)))
+        {
+            case 2:
+                f(std::integral_constant<int, 2>());
+                break;
+            case 3:
+                f(std::integral_constant<int, 3>());
+                break;
+            case 4:
+                f(std::integral_constant<int, 4>());
+                break;
+            case 5:
+                f(std::integral_constant<int, 5>());
+                break;
+            case 6:
+                f(std::integral_constant<int, 6>());
+                break;
+            case 7:
+                f(std::integral_constant<int, 7>());
+                break;
+            default:
+                f(std::integral_constant<int, 8>());
+                break;
+        }
+    }
+
     void decompose_ntt(const Data64* c1, Data64* digits,
                        const Data64* ntt_table, Modulus64* modulus,
                        const DecompositionTables& tables, int digit_count,
@@ -2361,13 +2469,20 @@ namespace heongpu
                 constexpr int LogN = decltype(log_n)::value;
                 using NTT = FusedNTT<LogN>;
                 const int batch = digit_count * extended;
+                const int group =
+                    tables.base_change_matrix
+                        ? decompose_group<typename NTT::ForwardFirst>(batch,
+                                                                      extended)
+                        : 1;
+                const int grouped =
+                    digit_count * ((extended + group - 1) / group);
                 if (!tables.base_change_matrix)
                 {
                     launch_stage<typename NTT::ForwardFirst>(
-                        decompose_ntt_first_kernel<LogN, true>, batch, stream,
-                        c1, nullptr, digits, ntt_table, modulus, nullptr,
-                        nullptr, nullptr, nullptr, nullptr, nullptr, count,
-                        extended, depth);
+                        decompose_ntt_first_kernel<LogN, true, 1>, grouped,
+                        stream, c1, nullptr, digits, ntt_table, modulus,
+                        nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                        count, extended, depth, group);
                 }
                 else
                 {
@@ -2380,13 +2495,22 @@ namespace heongpu
                         c1, partials.data(), overflow, modulus, tables.Mi_inv,
                         tables.I_j, tables.I_location, LogN);
                     HEONGPU_CUDA_CHECK(cudaGetLastError());
-                    launch_stage<typename NTT::ForwardFirst>(
-                        decompose_ntt_first_kernel<LogN, false>, batch, stream,
-                        partials.data(), overflow, digits, ntt_table, modulus,
-                        tables.base_change_matrix,
-                        tables.base_change_matrix_shoup, tables.prod,
-                        tables.prod_shoup, tables.I_j, tables.I_location, count,
-                        extended, depth);
+                    // Digits have at most P = extended - count primes.
+                    dispatch_cached_primes(
+                        extended - count,
+                        [&](auto cached)
+                        {
+                            launch_stage<typename NTT::ForwardFirst>(
+                                decompose_ntt_first_kernel<
+                                    LogN, false, decltype(cached)::value>,
+                                grouped, stream, partials.data(), overflow,
+                                digits, ntt_table, modulus,
+                                tables.base_change_matrix,
+                                tables.base_change_matrix_shoup, tables.prod,
+                                tables.prod_shoup, tables.I_j,
+                                tables.I_location, count, extended, depth,
+                                group);
+                        });
                 }
                 HEONGPU_CUDA_CHECK(cudaGetLastError());
 
