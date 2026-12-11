@@ -37,16 +37,6 @@ For more information about HEonGPU:
 
 HEonGPU now provides the `BGV` scheme for exact arithmetic on integers modulo a plaintext modulus, with batching as in BFV. BGV ciphertexts have levels: after a multiplication, `mod_switch` drops a prime of the modulus and brings the noise back down, so the ciphertexts get smaller as the computation goes deeper. BGV comes with its parameter selector, its session, logic operations, rotations with hoisting and serialization; the session takes care of the levels.
 
-```c++
-heongpu::HEParams<heongpu::Scheme::BGV> params;
-params.multiplicative_depth = 2;  // one prime of Q per multiplication
-heongpu::HESession<heongpu::Scheme::BGV> session(params);
-auto x = session.encrypt(xs);
-auto y = session.encrypt(ys);
-auto z = x * x * y + 3 * x - y;  // relinearized and switched to the next level
-std::vector<uint64_t> result = session.decrypt(z);
-```
-
 ### 🚨 **New Feature: [Collective(Distributed) Bootstrapping](example/mpc/)**
 
 The HEonGPU library now delivers `Collective Bootstrapping` for both BFV and CKKS, drawing on the designs introduced by [Mouchet et al.](https://eprint.iacr.org/2020/304.pdf)  and [Balle et al.](https://arxiv.org/pdf/2009.00349) A streamlined CUDA path merges share creation and re-encryption into a single launch, allowing deep multi-party workloads to keep running entirely on the GPU without pausing to reset noise.
